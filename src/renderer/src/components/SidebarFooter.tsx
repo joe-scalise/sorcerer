@@ -1,3 +1,4 @@
+import { settingsShortcut } from '../utils/sidebarShortcuts'
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { getApi } from '../api/client'
 import { MessageSquareIcon, SettingsIcon } from './icons'
@@ -396,13 +397,13 @@ export function SidebarFooter({ collapsed, width = 260, pinned, togglePin }: { c
   if (collapsed) {
     return (
       <div className="sidebar-footer sidebar-footer--collapsed stagger-10">
-        <SidebarUpdate collapsed />
+        <SidebarUpdate />
         {showFeedbackIcon && (
           <button className="footer-icon-btn" onClick={() => openDialog('feedback')} title="Give feedback">
             <MessageSquareIcon />
           </button>
         )}
-        <button className="footer-settings-btn" onClick={() => openDialog('settings')} aria-label="Settings">
+        <button className="footer-settings-btn" onClick={() => openDialog('settings')} aria-label="Settings" title={`Settings (${settingsShortcut})`}>
           <SettingsIcon />
         </button>
       </div>
@@ -411,7 +412,6 @@ export function SidebarFooter({ collapsed, width = 260, pinned, togglePin }: { c
 
   return (
     <div className={`sidebar-footer stagger-10${compact ? ' sidebar-footer--compact' : ''}`}>
-      <SidebarUpdate />
       {showStats && <StatsPopover sessions={sessions} containerRef={statsTriggerRef} onClose={handleCloseStats} pinned={pinned} onTogglePin={togglePin} />}
       <div ref={statsTriggerRef}>
         <button
@@ -444,7 +444,8 @@ export function SidebarFooter({ collapsed, width = 260, pinned, togglePin }: { c
           {showClockDate && <span className="footer-clock-date">{date}</span>}
         </div>
       )}
-      <button className="footer-settings-btn" onClick={() => openDialog('settings')} aria-label="Settings">
+      <SidebarUpdate />
+      <button className="footer-settings-btn" onClick={() => openDialog('settings')} aria-label="Settings" title={`Settings (${settingsShortcut})`}>
         <SettingsIcon />
       </button>
     </div>

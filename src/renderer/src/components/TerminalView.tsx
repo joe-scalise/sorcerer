@@ -1,3 +1,4 @@
+import { sidebarDialogShortcut } from '../utils/sidebarShortcuts'
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -136,6 +137,10 @@ export function TerminalView({ sessionId, isFocused }: TerminalViewProps) {
           navigator.clipboard.readText().then((text) => {
             if (text) terminal.paste(text)
           }).catch(() => {})
+          return false
+        }
+        // Let the workspace open Add project and Settings from a focused terminal.
+        if (sidebarDialogShortcut(e)) {
           return false
         }
         // Let Ctrl+B bubble up to the window handler for sidebar toggle

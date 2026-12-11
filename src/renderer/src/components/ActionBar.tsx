@@ -1,12 +1,17 @@
-import { PlusIcon, FolderPlusIcon, BotIcon, SearchIcon } from './icons'
+import { PlusIcon, FolderPlusIcon, BotIcon, SearchIcon, PanelLeftOpenIcon } from './icons'
 import { useUIStore } from '../stores/useUIStore'
 import { getFeatures } from '../features'
 
 export function ActionBar({ collapsed }: { collapsed: boolean }) {
-  const { openDialog, openSearch, searchOpen, searchQuery } = useUIStore()
+  const { openDialog, openSearch, searchOpen, searchQuery, toggleSidebarCollapse } = useUIStore()
 
   return (
     <div className={`action-bar stagger-2${collapsed ? ' action-bar--collapsed' : ''}`}>
+      {collapsed && (
+        <button className="action-btn action-btn--icon" onClick={toggleSidebarCollapse} aria-label="Expand sidebar" title="Expand sidebar">
+          <PanelLeftOpenIcon />
+        </button>
+      )}
       <button
         className={`action-btn ${collapsed ? 'action-btn--icon' : 'action-btn--new-session'}`}
         onClick={() => openDialog('new-session')}
@@ -19,7 +24,7 @@ export function ActionBar({ collapsed }: { collapsed: boolean }) {
       {getFeatures().standaloneAgents && <button className="action-btn action-btn--icon" onClick={() => openDialog('add-agent')} aria-label="New Agent" title="New Agent">
         <BotIcon />
       </button>}
-      {collapsed && <button className="action-btn action-btn--icon" onClick={() => openDialog('add-project')} aria-label="Add project" title="Add project">
+      {collapsed && <button className="action-btn action-btn--icon" onClick={() => openDialog('add-project')} aria-label="Add project" title="Add project (Ctrl+P)">
         <FolderPlusIcon />
       </button>}
       <button

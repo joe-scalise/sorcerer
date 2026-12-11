@@ -858,8 +858,8 @@ export function MainContent() {
         {particles.enabled && hasActiveSessions && !showingEmptyState && (
           <ParticleCanvas count={15} brightness={particles.intensity} />
         )}
-        <Updates />
       </div>
+      <Updates />
 
       <OrphanWorkspaceBanner />
 

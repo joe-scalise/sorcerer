@@ -492,7 +492,7 @@ function SessionItem({
                   <span className="tree-meta-badge">direct</span>
                 )}
                 {session.branch && <span className="tree-meta-text">{session.branch}</span>}
-                {getResumeStateLabel(session) && (
+                {getResumeStateLabel(session) && !(session.provider === 'codex' && session.resume_status === 'launching' && resumeHealth?.canResume) && (
                   <Tooltip label={getResumeStateLabel(session)!}>
                     <span className="tree-resume-state">{session.resume_status === 'unsupported' ? 'restart only' : 'capturing'}</span>
                   </Tooltip>
@@ -682,7 +682,7 @@ function ProjectItem({
       return
     }
 
-    void Promise.all(
+    const refresh = () => void Promise.all(
       relevantSessions.map(async (session) => {
         try {
           const health = await getApi().session.resumeHealth(session.id)
@@ -696,8 +696,14 @@ function ProjectItem({
       setResumeHealthBySession(Object.fromEntries(entries))
     })
 
+    refresh()
+    const interval = relevantSessions.some((session) => session.provider === 'codex' && session.resume_status === 'launching')
+      ? setInterval(refresh, 5000)
+      : null
+
     return () => {
       cancelled = true
+      if (interval) clearInterval(interval)
     }
   }, [resumeHealthKey])
 
@@ -1345,7 +1351,7 @@ export function ProjectTree() {
           <span className="section-label">Projects</span>
           <div className="section-header__actions">
             <span className="section-count">0</span>
-            <button className="section-add-btn" onClick={() => openDialog('add-project')} aria-label="Add project" title="Add project">
+            <button className="section-add-btn" onClick={() => openDialog('add-project')} aria-label="Add project" title="Add project (Ctrl+P)">
               <PlusIcon />
             </button>
           </div>
@@ -1400,7 +1406,7 @@ export function ProjectTree() {
           <button className="section-add-btn" onClick={handleCreateGroup} title="New group">
             <FolderPlusIcon />
           </button>
-          <button className="section-add-btn" onClick={(e) => { e.stopPropagation(); openDialog('add-project') }} aria-label="Add project" title="Add project">
+          <button className="section-add-btn" onClick={(e) => { e.stopPropagation(); openDialog('add-project') }} aria-label="Add project" title="Add project (Ctrl+P)">
             <PlusIcon />
           </button>
         </div>
