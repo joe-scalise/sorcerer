@@ -1,3 +1,4 @@
+import { settingsShortcut } from '../../utils/sidebarShortcuts'
 import React, { useState, useRef, useEffect } from 'react'
 import QRCode from 'qrcode'
 import type { PairedDevice, RemotePairingCode } from '../../../../preload'
@@ -36,7 +37,8 @@ const SHORTCUTS = [
   { keys: 'Ctrl + K', action: 'Search' },
   { keys: 'Ctrl + N', action: 'New session' },
   { keys: 'Ctrl + B', action: 'Cycle sidebar (expand / collapse / hide)' },
-  { keys: 'Ctrl + ,', action: 'Open settings' },
+  { keys: 'Ctrl + P', action: 'Add project' },
+  { keys: settingsShortcut.replace('+', ' + '), action: 'Open settings' },
   { keys: 'Ctrl + \\', action: 'Split right' },
   { keys: 'Ctrl + Shift + \\', action: 'Split down' },
   { keys: 'Ctrl + W', action: 'Close focused panel' },

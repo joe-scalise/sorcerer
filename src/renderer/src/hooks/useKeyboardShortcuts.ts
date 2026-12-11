@@ -1,3 +1,4 @@
+import { sidebarDialogShortcut } from '../utils/sidebarShortcuts'
 import { useEffect } from 'react'
 import { getFeatures } from '../features'
 import { useUIStore } from '../stores/useUIStore'
@@ -165,10 +166,10 @@ export function useKeyboardShortcuts() {
         useUIStore.getState().toggleSidebar()
       }
 
-      // Ctrl+, — open settings
-      if (e.ctrlKey && e.key === ',') {
+      const dialog = sidebarDialogShortcut(e)
+      if (dialog) {
         e.preventDefault()
-        openDialog('settings')
+        openDialog(dialog)
       }
 
       // Ctrl+Shift+N — toggle Quick Notes overlay

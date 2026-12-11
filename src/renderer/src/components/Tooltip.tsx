@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, type ReactNode } from 'react'
+import { useState, useRef, useCallback, useLayoutEffect, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 
 type TooltipPosition = 'bottom' | 'top' | 'left' | 'right'
@@ -13,6 +13,7 @@ export function Tooltip({ label, position = 'bottom', children }: TooltipProps) 
   const [visible, setVisible] = useState(false)
   const [coords, setCoords] = useState({ top: 0, left: 0 })
   const wrapperRef = useRef<HTMLSpanElement>(null)
+  const tooltipRef = useRef<HTMLDivElement>(null)
   const timeoutRef = useRef<ReturnType<typeof setTimeout>>(null)
 
   const show = useCallback(() => {
@@ -55,6 +56,16 @@ export function Tooltip({ label, position = 'bottom', children }: TooltipProps) 
     setVisible(false)
   }, [])
 
+  useLayoutEffect(() => {
+    if (!visible || !tooltipRef.current) return
+    const tooltip = tooltipRef.current
+    const rect = tooltip.getBoundingClientRect()
+    const margin = 8
+    const dx = Math.max(margin - rect.left, Math.min(0, window.innerWidth - margin - rect.right))
+    const dy = Math.max(margin - rect.top, Math.min(0, window.innerHeight - margin - rect.bottom))
+    tooltip.style.translate = `${dx}px ${dy}px`
+  }, [visible, coords, label])
+
   return (
     <>
       <span
@@ -67,6 +78,7 @@ export function Tooltip({ label, position = 'bottom', children }: TooltipProps) 
       </span>
       {visible && createPortal(
         <div
+          ref={tooltipRef}
           className={`tooltip-portal tooltip-portal--${position}`}
           style={{ top: coords.top, left: coords.left }}
         >

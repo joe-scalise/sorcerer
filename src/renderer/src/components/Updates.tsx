@@ -47,8 +47,8 @@ export function UpdateSummary() {
 }
 
 /** Persistent update entry point beside the user's everyday settings controls. */
-export function SidebarUpdate({ collapsed = false }: { collapsed?: boolean }) {
-  const { state, actionError, setOpen, run } = useUpdateStore()
+export function SidebarUpdate() {
+  const { state, actionError, setOpen } = useUpdateStore()
   if (!window.sorcerer || !state || (!state.version && state.status !== 'error')) return null
 
   const installing = state.status === 'installing'
@@ -61,31 +61,13 @@ export function SidebarUpdate({ collapsed = false }: { collapsed?: boolean }) {
     : 'Update available'
   const description = `${label}${state.version ? ` · ${state.version}` : ''}`
 
-  if (collapsed) return <button
+  return <button
     type="button"
     className="footer-icon-btn sidebar-update-icon"
     title={`${description} — View update`}
     aria-label={`${description} — View update`}
     onClick={() => setOpen(true)}
   ><RefreshIcon /><span className="sidebar-update-dot" aria-hidden="true" /></button>
-
-  return <div className="sidebar-update">
-    <button type="button" className="sidebar-update-summary" onClick={() => setOpen(true)} title="View update details">
-      <RefreshIcon aria-hidden="true" />
-      <span className="sidebar-update-copy">
-        <span className="sidebar-update-label" role="status">{label}</span>
-        <span className="sidebar-update-detail">{state.version ? `Version ${state.version}` : 'View details and retry'}{downloading ? ` · ${Math.round(state.progress || 0)}%` : ''}</span>
-      </span>
-    </button>
-    {downloading && <progress className="update-progress" max={100} value={state.progress || 0} aria-label="Update download progress" />}
-    {state.downloaded && <button
-      type="button"
-      className="sidebar-update-install"
-      disabled={installing}
-      onClick={() => { void run('install') }}
-    >{installing ? 'Preparing to restart…' : 'Restart and install'}</button>}
-    {error && <p className="update-error" role="alert">{error}</p>}
-  </div>
 }
 
 export function Updates() {
@@ -93,22 +75,15 @@ export function Updates() {
   const releaseNotes = useMemo(() => renderMarkdown(state?.releaseNotes || ''), [state?.releaseNotes])
   useEffect(subscribeToUpdates, [])
   if (!window.sorcerer) return null
-  const visible = !!state && (!!state.version || state.status === 'error')
-  const label = state?.downloaded ? `Update ready · ${state.version}` : state?.status === 'downloading'
-    ? `Downloading update · ${Math.round(state.progress || 0)}%`
-    : state?.version ? `Update available · ${state.version}` : 'Update check failed'
-  return <>
-    {visible && <button type="button" className="titlebar-update" onClick={() => setOpen(true)}>{label}</button>}
-    {createPortal(<Dialog open={open} onClose={() => setOpen(false)} title="Sorcerer updates">
-      <div className="update-version-line"><span>Installed</span><strong>{state?.currentVersion || __APP_VERSION__}</strong></div>
-      <UpdateSummary />
-      {state?.downloaded && <p className="update-caption">Install when you’re ready. Restarting stops running terminals and agents. Your notes will be saved first.</p>}
-      {state && !state.managed && <p className="update-caption">This installation uses manual updates. Download the installer for your platform from the release page.</p>}
-      {state?.releaseNotes && <details className="update-notes" open>
-        <summary>What’s new in {state.version}</summary>
-        <div className="update-notes-body" dangerouslySetInnerHTML={{ __html: releaseNotes }} />
-      </details>}
-      <DialogActions><UpdateActions /></DialogActions>
-    </Dialog>, document.body)}
-  </>
+  return createPortal(<Dialog open={open} onClose={() => setOpen(false)} title="Sorcerer updates">
+    <div className="update-version-line"><span>Installed</span><strong>{state?.currentVersion || __APP_VERSION__}</strong></div>
+    <UpdateSummary />
+    {state?.downloaded && <p className="update-caption">Install when you’re ready. Restarting stops running terminals and agents. Your notes will be saved first.</p>}
+    {state && !state.managed && <p className="update-caption">This installation uses manual updates. Download the installer for your platform from the release page.</p>}
+    {state?.releaseNotes && <details className="update-notes" open>
+      <summary>What’s new in {state.version}</summary>
+      <div className="update-notes-body" dangerouslySetInnerHTML={{ __html: releaseNotes }} />
+    </details>}
+    <DialogActions><UpdateActions /></DialogActions>
+  </Dialog>, document.body)
 }

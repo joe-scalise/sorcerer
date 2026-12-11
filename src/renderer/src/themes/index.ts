@@ -860,6 +860,98 @@ const GRUVBOX_DARK_THEME: SorcererTheme = {
   }
 }
 
+const OMARCHY_THEME: SorcererTheme = {
+  id: 'omarchy',
+  name: 'Omarchy',
+  colors: {
+    'bg-root': '#15221d',
+    'bg-sidebar': '#101a16',
+    'bg-titlebar': '#192a22',
+    'bg-hover': '#21382b',
+    'bg-active': '#2b4939',
+    'bg-elevated': '#203328',
+    'terminal-bg': '#111c18',
+    'border-subtle': '#304839',
+    'border-medium': '#506953',
+    'text-primary': '#e8ead4',
+    'text-secondary': '#c1c497',
+    'text-tertiary': '#9bac99',
+    'text-muted': '#849582',
+    'accent': '#87c69c',
+    'accent-dim': '#65a780',
+    'accent-glow': 'rgba(135, 198, 156, 0.12)',
+    'accent-glow-strong': 'rgba(135, 198, 156, 0.22)',
+    'danger': '#ff8173'
+  },
+  terminal: {
+    foreground: '#d6d8b5',
+    cursor: '#d7c995',
+    selectionBackground: '#87c69c40',
+    black: '#23372b',
+    red: '#ff8173',
+    green: '#80bf8f',
+    yellow: '#d7c995',
+    blue: '#87b6d2',
+    magenta: '#d996b5',
+    cyan: '#65cfba',
+    white: '#e4e7cd',
+    brightBlack: '#859a89',
+    brightRed: '#ffaa9f',
+    brightGreen: '#9eebb3',
+    brightYellow: '#ebd784',
+    brightBlue: '#acd4dc',
+    brightMagenta: '#eeb5d3',
+    brightCyan: '#99e6da',
+    brightWhite: '#f6f5dd'
+  }
+}
+
+const RYOKU_THEME: SorcererTheme = {
+  id: 'ryoku',
+  name: 'Ryoku',
+  colors: {
+    'bg-root': '#211a19',
+    'bg-sidebar': '#191515',
+    'bg-titlebar': '#281e1c',
+    'bg-hover': '#372925',
+    'bg-active': '#49322c',
+    'bg-elevated': '#302422',
+    'terminal-bg': '#1c1717',
+    'border-subtle': '#45312c',
+    'border-medium': '#705048',
+    'text-primary': '#f5e4dc',
+    'text-secondary': '#d6bbb0',
+    'text-tertiary': '#b79c93',
+    'text-muted': '#a0877d',
+    'accent': '#ffa078',
+    'accent-dim': '#e78763',
+    'accent-glow': 'rgba(255, 160, 120, 0.12)',
+    'accent-glow-strong': 'rgba(255, 160, 120, 0.22)',
+    'danger': '#f68d92'
+  },
+  terminal: {
+    foreground: '#efddd4',
+    cursor: '#ffad88',
+    selectionBackground: '#ff996947',
+    black: '#322521',
+    red: '#f68d92',
+    green: '#adc78b',
+    yellow: '#ecc486',
+    blue: '#96bde0',
+    magenta: '#d6a3cf',
+    cyan: '#8cc9c2',
+    white: '#dfccc3',
+    brightBlack: '#a5897d',
+    brightRed: '#ffafb0',
+    brightGreen: '#c6dea6',
+    brightYellow: '#ffdda2',
+    brightBlue: '#b7d8fa',
+    brightMagenta: '#f2c3e9',
+    brightCyan: '#a9e5dc',
+    brightWhite: '#fff0e7'
+  }
+}
+
 export const THEMES: Record<string, SorcererTheme> = {
   default: DEFAULT_THEME,
   'monochrome-dark': MONOCHROME_DARK_THEME,
@@ -876,6 +968,8 @@ export const THEMES: Record<string, SorcererTheme> = {
   'nord-dark': NORD_DARK_THEME,
   dracula: DRACULA_THEME,
   'catppuccin-mocha': CATPPUCCIN_MOCHA_THEME,
+  omarchy: OMARCHY_THEME,
+  ryoku: RYOKU_THEME,
   'gruvbox-dark': GRUVBOX_DARK_THEME
 }
 

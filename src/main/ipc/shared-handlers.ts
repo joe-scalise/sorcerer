@@ -516,6 +516,10 @@ export async function getSessionResumeHealth(
   if (provider === 'codex') {
     const resolvedThread = await resolveCodexThreadForSession({ db, pty }, sessionId)
     if (resolvedThread.id) {
+      const current = db.getSession(sessionId)
+      if (current && !current.provider_session_id && current.resume_status === 'launching' && resolvedThread.source) {
+        persistCodexSessionIdentity(db, sessionId, resolvedThread.id, resolvedThread.source)
+      }
       return { canResume: true, level: 'ok', reason: null, guidance: [] }
     }
     if ((session.resume_status as string | undefined) === 'launching') {

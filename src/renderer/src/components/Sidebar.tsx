@@ -5,9 +5,8 @@ import { AgentTree } from './AgentTree'
 import { getFeatures } from '../features'
 import { ProjectTree } from './ProjectTree'
 import { SidebarFooter, PinnedStats, useStatsPinned } from './SidebarFooter'
-import { StatusDot } from './StatusDot'
-import { Tooltip } from './Tooltip'
-import { PanelLeftCloseIcon, PanelLeftOpenIcon, BotIcon, TerminalIcon, ShellPromptIcon } from './icons'
+import { getStatusLabel } from './StatusDot'
+import { PanelLeftCloseIcon, BotIcon, SessionWindowIcon, ShellPromptIcon } from './icons'
 import { useUIStore, getAllSessionIds, AGENT_PANE_MIN, SIDEBAR_DEFAULT } from '../stores/useUIStore'
 import { useProjectStore } from '../stores/useProjectStore'
 import { useSessionStore } from '../stores/useSessionStore'
@@ -134,10 +133,6 @@ export function Sidebar() {
           <div className="titlebar-logo" aria-hidden="true" />
         </div>
 
-        <button className="sidebar-toggle-btn" onClick={toggleSidebarCollapse}>
-          <PanelLeftOpenIcon />
-        </button>
-
         <ActionBar collapsed />
 
         <CollapsedTree />
@@ -157,7 +152,7 @@ export function Sidebar() {
       <div className="titlebar stagger-1">
         <div className="titlebar-logo" aria-hidden="true" />
         <span className="titlebar-text">Sorcerer</span>
-        <button className="sidebar-toggle-btn" onClick={toggleSidebarCollapse}>
+        <button className="sidebar-toggle-btn" onClick={toggleSidebarCollapse} aria-label="Collapse sidebar" title="Collapse sidebar (Ctrl+B)">
           <PanelLeftCloseIcon />
         </button>
       </div>
@@ -184,7 +179,6 @@ export function Sidebar() {
   )
 }
 
-/** Collapsed view: just status dots for active sessions + agents */
 function CollapsedTree() {
   const { projects } = useProjectStore()
   const projectGroups = useProjectStore((s) => s.groups)
@@ -198,7 +192,7 @@ function CollapsedTree() {
   const btnClass = (id: string) => {
     const isActive = id === activeSessionId
     const isInSplit = !isActive && splitIds.includes(id)
-    return `collapsed-session-btn${isActive ? ' collapsed-session-btn--active' : ''}${isInSplit ? ' collapsed-session-btn--split' : ''}`
+    return `action-btn action-btn--icon collapsed-session-btn${isActive ? ' collapsed-session-btn--active' : ''}${isInSplit ? ' collapsed-session-btn--split' : ''}`
   }
 
   return (
@@ -207,18 +201,21 @@ function CollapsedTree() {
       {getFeatures().standaloneAgents && agents.length > 0 && (
         <div className="collapsed-project-group">
           {agents.map((a) => (
-            <Tooltip key={a.id} label={a.name} position="right">
-              <button
-                className={btnClass(a.id)}
-                onClick={async () => {
-                  if (await assignPanelToPopoutTarget(a.id)) return
-                  setActiveSession(a.id)
-                }}
-              >
-                <BotIcon className="collapsed-btn-icon" />
-                <StatusDot status={a.status} />
-              </button>
-            </Tooltip>
+            <button
+              key={a.id}
+              title={`${a.name} (${getStatusLabel(a.status)})`}
+              aria-label={a.name}
+              aria-description={getStatusLabel(a.status)}
+              data-status={a.status}
+              aria-current={a.id === activeSessionId}
+              className={btnClass(a.id)}
+              onClick={async () => {
+                if (await assignPanelToPopoutTarget(a.id)) return
+                setActiveSession(a.id)
+              }}
+            >
+              <BotIcon />
+            </button>
           ))}
         </div>
       )}
@@ -229,21 +226,24 @@ function CollapsedTree() {
         return (
           <div key={p.id} className="collapsed-project-group">
             {projectSessions.map((s) => (
-              <Tooltip key={s.id} label={s.name} position="right">
-                <button
-                  className={btnClass(s.id)}
-                  onClick={async () => {
-                    if (await assignPanelToPopoutTarget(s.id)) return
-                    setActiveSession(s.id)
-                  }}
-                >
-                  {s.type === 'quick-terminal'
-                    ? <ShellPromptIcon className="collapsed-btn-icon" />
-                    : <TerminalIcon className="collapsed-btn-icon" />
-                  }
-                  <StatusDot status={s.status} />
-                </button>
-              </Tooltip>
+              <button
+                key={s.id}
+                title={`${s.name} (${getStatusLabel(s.status)})`}
+                aria-label={s.name}
+                aria-description={getStatusLabel(s.status)}
+                data-status={s.status}
+                aria-current={s.id === activeSessionId}
+                className={btnClass(s.id)}
+                onClick={async () => {
+                  if (await assignPanelToPopoutTarget(s.id)) return
+                  setActiveSession(s.id)
+                }}
+              >
+                {s.type === 'quick-terminal'
+                  ? <ShellPromptIcon />
+                  : <SessionWindowIcon />
+                }
+              </button>
             ))}
           </div>
         )

@@ -10,6 +10,10 @@ const statusLabel: Record<string, string> = {
   'popped-out': 'Popped Out'
 }
 
+export function getStatusLabel(status: string): string {
+  return statusLabel[status] || status
+}
+
 function signalClass(status: string): string {
   switch (status) {
     case 'active':
@@ -31,7 +35,7 @@ export function StatusDot({ status }: { status: string }) {
   const needsRing = variant === 'active' || variant === 'popped-out'
 
   return (
-    <Tooltip label={statusLabel[status] || status}>
+    <Tooltip label={getStatusLabel(status)}>
       <span className={`signal signal--${variant}`}>
         <span className="signal-core" />
         {needsRing && <span className="signal-ring" />}

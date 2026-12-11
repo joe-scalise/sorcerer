@@ -48,6 +48,15 @@ function escape(target: HTMLElement) {
   target.focus()
   act(() => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
 }
+describe('sidebar dialog shortcuts', () => {
+  it.each([['p', 'add-project'], [',', 'settings']])('opens the dialog for Ctrl+%s', (key, dialog) => {
+    const event = new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true })
+    act(() => host.querySelector('textarea')!.dispatchEvent(event))
+    expect(mocks.ui.openDialog).toHaveBeenCalledWith(dialog)
+    expect(event.defaultPrevented).toBe(true)
+  })
+})
+
 describe('Escape routing', () => {
   it('leaves workspace shortcuts and Escape to the inbox while its controls have focus', () => {
     const control = host.querySelector('#inbox-control') as HTMLElement

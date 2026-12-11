@@ -3,7 +3,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { subscribeToUpdates, useUpdateStore } from '../useUpdateStore'
-import { SidebarUpdate, UpdateActions, updateStatusText } from '../../components/Updates'
+import { SidebarUpdate, UpdateActions, UpdateSummary, updateStatusText } from '../../components/Updates'
 import type { UpdateState } from '../../../../shared/update'
 
 const snapshot = (revision: number, patch: Partial<UpdateState> = {}): UpdateState => ({
@@ -16,7 +16,7 @@ beforeEach(() => {
 })
 
 describe('update status and actions', () => {
-  it('keeps footer installation user-initiated, shows failures, and disables it while preparing', async () => {
+  it('opens update details from the footer and requires an explicit install action', async () => {
     const install = vi.fn().mockRejectedValue(new Error('Could not save a note. Try again.'))
     ;(window as any).sorcerer = { system: { updates: { install } } }
     const node = document.createElement('div')
@@ -26,18 +26,20 @@ describe('update status and actions', () => {
         useUpdateStore.setState({ state: snapshot(1, { status: 'downloaded', downloaded: true, version: '1.9.0' }) })
         root.render(<SidebarUpdate />)
       })
+      const icon = node.querySelector<HTMLButtonElement>('.sidebar-update-icon')!
+      expect(icon.title).toContain('Update ready')
+      expect(node.textContent).toBe('')
+      act(() => icon.click())
+      expect(useUpdateStore.getState().open).toBe(true)
       expect(install).not.toHaveBeenCalled()
-      await act(async () => { node.querySelector<HTMLButtonElement>('.sidebar-update-install')!.click() })
+
+      act(() => root.render(<><UpdateSummary /><UpdateActions /></>))
+      const installButton = Array.from(node.querySelectorAll('button')).find(button => button.textContent === 'Restart and install')!
+      await act(async () => installButton.click())
       expect(install).toHaveBeenCalledOnce()
       expect(node.querySelector('[role="alert"]')?.textContent).toContain('Could not save a note')
       act(() => { useUpdateStore.setState({ state: snapshot(2, { status: 'installing', downloaded: true, version: '1.9.0' }), actionError: null }) })
-      expect(node.querySelector<HTMLButtonElement>('.sidebar-update-install')!.disabled).toBe(true)
-      act(() => node.querySelector<HTMLButtonElement>('.sidebar-update-install')!.click())
-      expect(install).toHaveBeenCalledOnce()
-      act(() => root.render(<SidebarUpdate collapsed />))
-      act(() => node.querySelector<HTMLButtonElement>('button')!.click())
-      expect(useUpdateStore.getState().open).toBe(true)
-      expect(install).toHaveBeenCalledOnce()
+      expect(installButton.disabled).toBe(true)
     } finally {
       act(() => root.unmount())
     }

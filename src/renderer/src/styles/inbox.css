@@ -27,7 +27,7 @@
 .inbox-panel select option { background: var(--bg-root); color: var(--text-primary); }
 .inbox-header { display: flex; align-items: center; justify-content: space-between; padding: 15px 14px 12px 18px; }
 .inbox-header > div { display: flex; align-items: center; gap: 9px; }
-.inbox-header > div > svg { width: 17px; height: 17px; color: var(--accent); }
+.inbox-header > div > svg { width: var(--sidebar-icon-size); height: var(--sidebar-icon-size); color: var(--accent); }
 .inbox-header-actions { display: flex; align-items: center; gap: 2px; }
 .inbox-header h2 { font-size: 14px; font-weight: 600; }
 .inbox-count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
@@ -96,7 +96,7 @@
 .inbox-empty p { max-width: 30ch; margin-top: 8px; color: var(--text-secondary); font-size: 11.5px; line-height: 1.75; }
 .inbox-rail { flex: 1; display: flex; flex-direction: column; align-items: center; padding-top: 14px; border-left: 1px solid var(--border-subtle); }
 .inbox-rail-toggle { position: relative; width: 32px; height: 42px; flex-direction: column; gap: 6px; }
-.inbox-rail-toggle > svg { width: 17px; height: 17px; }
+.inbox-rail-toggle > svg { width: var(--sidebar-icon-size); height: var(--sidebar-icon-size); flex-shrink: 0; }
 .inbox-rail-count { color: var(--accent); font-size: 10px; font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) {
   .inbox-panel:not(.inbox-panel--collapsed) { position: absolute; inset: 0 0 0 auto; width: min(var(--inbox-width, 320px), calc(100vw - 52px)); box-shadow: -12px 0 32px var(--shadow-strong); }
