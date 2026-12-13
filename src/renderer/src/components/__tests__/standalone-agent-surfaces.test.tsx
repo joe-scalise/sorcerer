@@ -45,10 +45,10 @@ describe('standalone Agent entry points', () => {
     expect(host.querySelector('[title="New Agent"]')).toBeNull()
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="New session"]')!.click())
     expect(mocks.openDialog).toHaveBeenLastCalledWith('new-session')
-    if (collapsed) {
-      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Add project"]')!.click())
-      expect(mocks.openDialog).toHaveBeenLastCalledWith('add-project')
-    }
+    const project = host.querySelector<HTMLButtonElement>('[aria-label="New project"]')!
+    expect(project.querySelector('span')?.textContent).toBe(collapsed ? undefined : 'New project')
+    await act(async () => project.click())
+    expect(mocks.openDialog).toHaveBeenLastCalledWith('add-project')
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Search"]')!.click())
     expect(mocks.openSearch).toHaveBeenCalledOnce()
 

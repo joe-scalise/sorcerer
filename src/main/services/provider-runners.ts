@@ -31,7 +31,6 @@ export interface ProviderRunner {
     model?: string
   }): string[]
   getEnv(id: string): Record<string, string>
-  discoverModels?(): { models: string[]; usesFallback: boolean }
 }
 
 export class ClaudeRunner implements ProviderRunner {
@@ -44,7 +43,7 @@ export class ClaudeRunner implements ProviderRunner {
     supportsRemoteControl: true,
     supportsSystemPrompt: true
   }
-  fallbackModels = ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5', 'claude-3-7-sonnet-latest', 'claude-3-5-sonnet-latest']
+  fallbackModels: string[] = []
 
   private _binary: string | null = null
 
@@ -107,10 +106,6 @@ export class ClaudeRunner implements ProviderRunner {
       CLAUDE_CODE_TASK_LIST_ID: id
     }
   }
-
-  discoverModels(): { models: string[]; usesFallback: boolean } {
-    return { models: this.fallbackModels, usesFallback: true }
-  }
 }
 
 export class GeminiRunner implements ProviderRunner {
@@ -123,7 +118,7 @@ export class GeminiRunner implements ProviderRunner {
     supportsRemoteControl: false,
     supportsSystemPrompt: false
   }
-  fallbackModels = ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.5-flash-lite']
+  fallbackModels: string[] = ['auto']
 
   private _binary: string | null = null
 
@@ -182,10 +177,6 @@ export class GeminiRunner implements ProviderRunner {
   getEnv(_id: string): Record<string, string> {
     return {}
   }
-
-  discoverModels(): { models: string[]; usesFallback: boolean } {
-    return { models: this.fallbackModels, usesFallback: true }
-  }
 }
 
 export class CodexRunner implements ProviderRunner {
@@ -198,7 +189,7 @@ export class CodexRunner implements ProviderRunner {
     supportsRemoteControl: false,
     supportsSystemPrompt: false
   }
-  fallbackModels = ['gpt-5', 'gpt-5-codex', 'gpt-5-mini', 'gpt-5-nano', 'o4-mini', 'o3']
+  fallbackModels: string[] = []
 
   private _binary: string | null = null
 
@@ -255,18 +246,11 @@ export class CodexRunner implements ProviderRunner {
   getEnv(_id: string): Record<string, string> {
     return {}
   }
-
-  discoverModels(): { models: string[]; usesFallback: boolean } {
-    const configuredModel = readCodexConfiguredModel()
-    const merged = configuredModel && !this.fallbackModels.includes(configuredModel)
-      ? [configuredModel, ...this.fallbackModels]
-      : this.fallbackModels
-    return { models: merged, usesFallback: true }
-  }
 }
 
 export class OpenCodeRunner implements ProviderRunner {
   id = 'opencode'
+  usesCliModelDefault = true
   name = 'OpenCode'
   apiKeyEnv = null
   capabilities: ProviderCapabilities = {
@@ -275,7 +259,7 @@ export class OpenCodeRunner implements ProviderRunner {
     supportsRemoteControl: false,
     supportsSystemPrompt: false
   }
-  fallbackModels = ['anthropic/claude-sonnet-4-6', 'anthropic/claude-opus-4-6', 'google/gemini-2.5-pro', 'google/gemini-2.5-flash', 'openai/gpt-4.1', 'openai/o4-mini', 'openai/o3']
+  fallbackModels: string[] = []
 
   private _binary: string | null = null
 
@@ -336,10 +320,6 @@ export class OpenCodeRunner implements ProviderRunner {
   getEnv(_id: string): Record<string, string> {
     return {}
   }
-
-  discoverModels(): { models: string[]; usesFallback: boolean } {
-    return { models: this.fallbackModels, usesFallback: true }
-  }
 }
 
 const runners: ProviderRunner[] = [
@@ -356,16 +336,4 @@ export function getProviderRunner(id: string): ProviderRunner {
 
 export function getProviderRunners(): ProviderRunner[] {
   return runners
-}
-
-function readCodexConfiguredModel(): string | null {
-  try {
-    const configPath = path.join(os.homedir(), '.codex', 'config.toml')
-    if (!fs.existsSync(configPath)) return null
-    const source = fs.readFileSync(configPath, 'utf8')
-    const match = source.match(/^\s*model\s*=\s*["']([^"']+)["']/m)
-    return match?.[1] || null
-  } catch {
-    return null
-  }
 }

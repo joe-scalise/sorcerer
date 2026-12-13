@@ -80,6 +80,26 @@ describe('creation and landing workflows', () => {
     expect(host.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true)
   })
 
+  it('follows refreshed recommendations until the user picks a model', async () => {
+    const initial = { ...mocks.provider }
+    try {
+      await act(async () => root.render(<NewSessionDialog />))
+      const picker = () => host.querySelectorAll<HTMLButtonElement>('[aria-haspopup="listbox"]')[1]
+      expect(picker().textContent).toContain('sonnet')
+      Object.assign(mocks.provider, { models: ['opus', 'sonnet'], defaultModel: 'opus' })
+      await act(async () => root.render(<NewSessionDialog />))
+      expect(picker().textContent).toContain('opus')
+      await act(async () => picker().click())
+      const choice = Array.from(document.querySelectorAll<HTMLButtonElement>('[role="option"]')).find(button => button.textContent === 'sonnet')!
+      await act(async () => choice.click())
+      Object.assign(mocks.provider, { models: ['new', 'opus', 'sonnet'], defaultModel: 'new' })
+      await act(async () => root.render(<NewSessionDialog />))
+      expect(picker().textContent).toContain('sonnet')
+    } finally {
+      Object.assign(mocks.provider, initial)
+    }
+  })
+
   it('keeps the custom model editor visible when its text matches a suggestion', async () => {
     await act(async () => root.render(<NewSessionDialog />))
     await act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-haspopup="listbox"]')[1].click())

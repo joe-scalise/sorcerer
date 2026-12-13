@@ -50,7 +50,7 @@ export function AddAgentDialog() {
   useEffect(() => {
     if (!open || providersLoading || provider || !defaultProvider) return
     setProvider(defaultProvider.id)
-    setModel(defaultProvider.supportsModelOverride ? defaultProvider.defaultModel || defaultProvider.models[0] || '' : '')
+    setModel(defaultProvider.supportsModelOverride ? defaultProvider.defaultModel || '' : '')
   }, [open, providersLoading, provider, defaultProvider])
 
   const resetAndClose = () => {
@@ -172,7 +172,7 @@ export function AddAgentDialog() {
                 const nextProvider = getProvider(nextValue)
                 setProvider(nextValue)
                 setCustomModel(false)
-                setModel(nextProvider?.supportsModelOverride ? nextProvider.defaultModel || nextProvider.models[0] || '' : '')
+                setModel(nextProvider?.supportsModelOverride ? nextProvider.defaultModel || '' : '')
                 if (!nextProvider?.supportsRemoteControl) setRemoteControl(false)
               }}
               disabled={providersLoading || detectedProviders.length === 0}
@@ -198,6 +198,7 @@ export function AddAgentDialog() {
                       setModel(nextValue)
                     }}
                     options={[
+                      ...(!selectedProvider.defaultModel ? [{ value: '', label: 'Automatic (CLI default)' }] : []),
                       ...selectedProvider.models.map((modelName) => ({
                         value: modelName,
                         label: modelName
@@ -205,7 +206,7 @@ export function AddAgentDialog() {
                       { value: '__custom__', label: 'Custom…' }
                     ]}
                   />
-                  {(isCustomModel || model === '') && (
+                  {isCustomModel && (
                     <input
                       className="dialog-input"
                       value={model}

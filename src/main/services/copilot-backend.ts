@@ -155,5 +155,4 @@ export class CopilotRunner implements ProviderRunner {
   getEnv(_id: string): Record<string, string> {
     return this.npmLoader ? { ELECTRON_RUN_AS_NODE: '1' } : {}
   }
-  discoverModels() { return { models: this.fallbackModels, usesFallback: false } }
 }

@@ -393,6 +393,9 @@ export function SidebarFooter({ collapsed, width = 260, pinned, togglePin }: { c
 
   const handleCloseStats = useCallback(() => setShowStats(false), [])
   const statsTriggerRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (collapsed) setShowStats(false)
+  }, [collapsed])
 
   if (collapsed) {
     return (

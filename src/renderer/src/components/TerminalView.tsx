@@ -15,7 +15,15 @@ interface TerminalViewProps {
 }
 
 // Cache terminal instances so they survive React re-renders
-const terminalCache = new Map<string, { terminal: Terminal; fitAddon: FitAddon; pid?: number | null; attached: boolean; _ipcCleanup?: () => void }>()
+interface CachedTerminal {
+  terminal: Terminal
+  fitAddon: FitAddon
+  pid?: number | null
+  attached: boolean
+  fitVisiblePane?: () => void
+  _ipcCleanup?: () => void
+}
+const terminalCache = new Map<string, CachedTerminal>()
 
 // Module-level font size — loaded lazily on first terminal mount, kept in sync via custom event
 let terminalFontSize = 13
@@ -27,12 +35,9 @@ function ensureFontSizeLoaded() {
     const size = v ? Number(v) : 13
     if (!size || size === terminalFontSize) return
     terminalFontSize = size
-    for (const [sid, cached] of terminalCache) {
+    for (const cached of terminalCache.values()) {
       cached.terminal.options.fontSize = size
-      try {
-        cached.fitAddon.fit()
-        getApi().terminal.resize(sid, cached.terminal.cols, cached.terminal.rows)
-      } catch { /* ignore fit errors */ }
+      cached.fitVisiblePane?.()
     }
   })
 }
@@ -41,12 +46,9 @@ window.addEventListener('sorcerer:fontSizeChange', (e: Event) => {
   const size = (e as CustomEvent).detail as number
   if (!size) return
   terminalFontSize = size
-  for (const [sid, cached] of terminalCache) {
+  for (const cached of terminalCache.values()) {
     cached.terminal.options.fontSize = size
-    try {
-      cached.fitAddon.fit()
-      getApi().terminal.resize(sid, cached.terminal.cols, cached.terminal.rows)
-    } catch { /* ignore fit errors */ }
+    cached.fitVisiblePane?.()
   }
 })
 
@@ -196,27 +198,35 @@ export function TerminalView({ sessionId, pid, isFocused }: TerminalViewProps) {
       }
     }
 
-    const fitFrame = requestAnimationFrame(() => {
+    const entry = cached
+    let visible = false
+    let lastCols = 0
+    let lastRows = 0
+    const fitVisiblePane = () => {
+      if (!visible || entry.fitVisiblePane !== fitVisiblePane) return
       try {
         fitAddon.fit()
-        getApi().terminal.resize(sessionId, terminal.cols, terminal.rows)
+        const { cols, rows } = terminal
+        if (cols === lastCols && rows === lastRows) return
+        getApi().terminal.resize(sessionId, cols, rows)
+        lastCols = cols
+        lastRows = rows
       } catch {
         // Ignore fit errors during transitions
       }
-    })
+    }
+    entry.fitVisiblePane = fitVisiblePane
 
-    const resizeObserver = new ResizeObserver(() => {
-      try {
-        fitAddon.fit()
-        getApi().terminal.resize(sessionId, terminal.cols, terminal.rows)
-      } catch {
-        // Ignore
-      }
+    // Observation includes the initial layout. Pixel changes within one cell
+    // do not require another native PTY resize.
+    const resizeObserver = new ResizeObserver(([pane]) => {
+      visible = pane.contentRect.width > 0 && pane.contentRect.height > 0
+      fitVisiblePane()
     })
     resizeObserver.observe(containerRef.current)
 
     cleanupRef.current = () => {
-      cancelAnimationFrame(fitFrame)
+      if (entry.fitVisiblePane === fitVisiblePane) entry.fitVisiblePane = undefined
       resizeObserver.disconnect()
     }
   }, [sessionId, pid])
@@ -313,6 +323,7 @@ export function TerminalView({ sessionId, pid, isFocused }: TerminalViewProps) {
 export function disposeTerminal(sessionId: string) {
   const cached = terminalCache.get(sessionId)
   if (cached) {
+    cached.fitVisiblePane = undefined
     if (cached._ipcCleanup) cached._ipcCleanup()
     cached.terminal.dispose()
     terminalCache.delete(sessionId)

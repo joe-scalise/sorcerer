@@ -93,6 +93,7 @@ export function Sidebar() {
           sidebarRef.current.style.opacity = ''
         }
         if (e.clientX < SNAP_THRESHOLD && !sidebarCollapsed) {
+          setLiveSidebarWidth(sidebarWidth)
           toggleSidebarCollapse()
         } else {
           setSidebarWidth(getSidebarWidthWithSnap(e.clientX, e.altKey))
@@ -111,7 +112,7 @@ export function Sidebar() {
       window.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [getSidebarWidthWithSnap, setSidebarWidth, sidebarCollapsed, toggleSidebarCollapse, setAgentPaneHeight, liveAgentPaneHeight])
+  }, [getSidebarWidthWithSnap, setSidebarWidth, sidebarWidth, sidebarCollapsed, toggleSidebarCollapse, setAgentPaneHeight, liveAgentPaneHeight])
 
   const onAgentPaneMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
@@ -120,61 +121,47 @@ export function Sidebar() {
     document.body.style.userSelect = 'none'
   }, [])
 
-  /* ---- Hidden view ---- */
-  if (sidebarHidden) {
-    return null
-  }
+  // Keep the tree and its Git/health results across toggles. A cold start
+  // with the icon rail still defers that work until the first expansion.
+  const mode = sidebarCollapsed ? 'collapsed' : 'expanded'
+  const [initialMode, setInitialMode] = useState<'collapsed' | 'expanded' | null>(mode)
+  if (initialMode && initialMode !== mode) setInitialMode(null)
+  if (sidebarHidden) return null
 
-  /* ---- Collapsed view ---- */
-  if (sidebarCollapsed) {
-    return (
-      <aside className="sidebar sidebar--collapsed" ref={sidebarRef}>
-        <div className="titlebar stagger-1">
-          <div className="titlebar-logo" aria-hidden="true" />
-        </div>
-
-        <ActionBar collapsed />
-
-        <CollapsedTree />
-
-        <SidebarFooter collapsed pinned={pinned} togglePin={togglePin} />
-      </aside>
-    )
-  }
-
-  /* ---- Expanded view ---- */
   return (
     <aside
-      className="sidebar"
+      className={`sidebar${sidebarCollapsed ? ' sidebar--collapsed' : ''}${initialMode === null ? ' sidebar--settled' : ''}`}
       ref={sidebarRef}
-      style={{ width: liveSidebarWidth, minWidth: liveSidebarWidth }}
+      style={sidebarCollapsed ? undefined : { width: liveSidebarWidth, minWidth: liveSidebarWidth }}
     >
       <div className="titlebar stagger-1">
         <div className="titlebar-logo" aria-hidden="true" />
-        <span className="titlebar-text">Sorcerer</span>
-        <button className="sidebar-toggle-btn" onClick={toggleSidebarCollapse} aria-label="Collapse sidebar" title="Collapse sidebar (Ctrl+B)">
-          <PanelLeftCloseIcon />
-        </button>
+        {!sidebarCollapsed && <>
+          <span className="titlebar-text">Sorcerer</span>
+          <button className="sidebar-toggle-btn" onClick={toggleSidebarCollapse} aria-label="Collapse sidebar" title="Collapse sidebar (Ctrl+B)">
+            <PanelLeftCloseIcon />
+          </button>
+        </>}
       </div>
 
-      <ActionBar collapsed={false} />
-      <SearchBar />
-      <div className="sidebar-content" ref={contentRef}>
-        {showAgentPane && (
-          <div className="sidebar-pane sidebar-pane--agents" style={{ height: liveAgentPaneHeight, minHeight: AGENT_PANE_MIN }}>
-            <AgentTree />
+      <ActionBar collapsed={sidebarCollapsed} />
+      {sidebarCollapsed ? <CollapsedTree /> : <SearchBar />}
+      {initialMode !== 'collapsed' && (
+        <div className="sidebar-content" ref={contentRef} hidden={sidebarCollapsed}>
+          {showAgentPane && (
+            <div className="sidebar-pane sidebar-pane--agents" style={{ height: liveAgentPaneHeight, minHeight: AGENT_PANE_MIN }}>
+              <AgentTree />
+            </div>
+          )}
+          {showAgentPane && <div className="sidebar-section-resize-handle" onMouseDown={onAgentPaneMouseDown} />}
+          <div className="sidebar-pane sidebar-pane--projects">
+            <ProjectTree />
           </div>
-        )}
-        {showAgentPane && <div className="sidebar-section-resize-handle" onMouseDown={onAgentPaneMouseDown} />}
-        <div className="sidebar-pane sidebar-pane--projects">
-          <ProjectTree />
         </div>
-      </div>
-      {pinned && <PinnedStats />}
-      <SidebarFooter collapsed={false} width={liveSidebarWidth} pinned={pinned} togglePin={togglePin} />
-
-      {/* Resize handle */}
-      <div className="sidebar-resize-handle" onMouseDown={onMouseDown} />
+      )}
+      {!sidebarCollapsed && pinned && <PinnedStats />}
+      <SidebarFooter collapsed={sidebarCollapsed} width={liveSidebarWidth} pinned={pinned} togglePin={togglePin} />
+      {!sidebarCollapsed && <div className="sidebar-resize-handle" onMouseDown={onMouseDown} />}
     </aside>
   )
 }

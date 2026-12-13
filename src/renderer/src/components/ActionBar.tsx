@@ -13,7 +13,7 @@ export function ActionBar({ collapsed }: { collapsed: boolean }) {
         </button>
       )}
       <button
-        className={`action-btn ${collapsed ? 'action-btn--icon' : 'action-btn--new-session'}`}
+        className={`action-btn ${collapsed ? 'action-btn--icon' : 'action-btn--create'}`}
         onClick={() => openDialog('new-session')}
         aria-label="New session"
         title="New session (Ctrl+N)"
@@ -21,11 +21,17 @@ export function ActionBar({ collapsed }: { collapsed: boolean }) {
         <PlusIcon />
         {!collapsed && <span>New session</span>}
       </button>
+      <button
+        className={`action-btn ${collapsed ? 'action-btn--icon' : 'action-btn--create action-btn--project'}`}
+        onClick={() => openDialog('add-project')}
+        aria-label="New project"
+        title="New project (Ctrl+P)"
+      >
+        <FolderPlusIcon />
+        {!collapsed && <span>New project</span>}
+      </button>
       {getFeatures().standaloneAgents && <button className="action-btn action-btn--icon" onClick={() => openDialog('add-agent')} aria-label="New Agent" title="New Agent">
         <BotIcon />
-      </button>}
-      {collapsed && <button className="action-btn action-btn--icon" onClick={() => openDialog('add-project')} aria-label="Add project" title="Add project (Ctrl+P)">
-        <FolderPlusIcon />
       </button>}
       <button
         className={`action-btn action-btn--icon sidebar-search-toggle${searchQuery ? ' action-btn--search-active' : ''}`}

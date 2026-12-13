@@ -316,7 +316,7 @@ function SessionItem({
   resumeHealth: SessionResumeHealth | null
 }) {
   const { setActiveSession, activeSessionId } = useSessionStore()
-  const { expandedSessions, toggleSession, openContextMenu, renamingId, setRenamingId, splitRoot, remoteSessionIds, poppedOutSessionIds, showProviderBadges, setSidebarSelection } = useUIStore()
+  const { expandedSessions, toggleSession, openContextMenu, renamingId, setRenamingId, splitRoot, remoteSessionIds, poppedOutSessionIds, sidebarCollapsed, showProviderBadges, setSidebarSelection } = useUIStore()
   const { projects } = useProjectStore()
   const { teams, tasksByTeam } = useTeamStore()
   const isExpanded = expandedSessions.has(session.id)
@@ -389,10 +389,10 @@ function SessionItem({
 
   // Scroll active session into view
   useEffect(() => {
-    if (isActive && itemRef.current) {
+    if (isActive && !sidebarCollapsed && itemRef.current) {
       itemRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     }
-  }, [isActive])
+  }, [isActive, sidebarCollapsed])
 
   const commitRename = async () => {
     const trimmed = renameValue.trim()
@@ -698,7 +698,9 @@ function ProjectItem({
 
     refresh()
     const interval = relevantSessions.some((session) => session.provider === 'codex' && session.resume_status === 'launching')
-      ? setInterval(refresh, 5000)
+      ? setInterval(() => {
+          if (!useUIStore.getState().sidebarCollapsed) refresh()
+        }, 5000)
       : null
 
     return () => {
@@ -739,7 +741,9 @@ function ProjectItem({
     }
 
     refresh()
-    interval = setInterval(refresh, 15000)
+    interval = setInterval(() => {
+      if (!useUIStore.getState().sidebarCollapsed) refresh()
+    }, 15000)
 
     return () => {
       cancelled = true
@@ -1194,7 +1198,7 @@ export function ProjectTree() {
 
   useEffect(() => {
     const interval = setInterval(() => {
-      setSubAgentClock(Date.now())
+      if (!useUIStore.getState().sidebarCollapsed) setSubAgentClock(Date.now())
     }, 15_000)
     return () => clearInterval(interval)
   }, [])

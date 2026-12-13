@@ -3,6 +3,7 @@ import type { ProviderRunner } from './provider-runners'
 
 export function probeProviderBinary(binaryPath: string, runner: ProviderRunner, signal?: AbortSignal): Promise<{
   detected: boolean
+  help?: string
   error?: string
   supportsModelFlag: boolean
 }> {
@@ -24,7 +25,7 @@ export function probeProviderBinary(binaryPath: string, runner: ProviderRunner, 
       const supportsModelFlag = /(^|\s)(-m,\s*)?--model\b/m.test(output)
       if (!error) runner.observeHelp?.(output)
       if (!error || (!error.killed && typeof error.code === 'number' && /usage:/i.test(output))) {
-        resolve({ detected: true, supportsModelFlag })
+        resolve({ detected: true, supportsModelFlag, help: output })
       } else {
         resolve({ detected: false, error: output.split('\n')[0] || error.message, supportsModelFlag })
       }

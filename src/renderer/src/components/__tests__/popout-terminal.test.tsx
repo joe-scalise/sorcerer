@@ -93,6 +93,32 @@ it('releases a background terminal on exit while the current session stays inter
   expect(useSessionStore.getState().sessions.map((session) => session.status)).toEqual(['idle', 'active'])
 })
 
+it('sends the initial PTY size, skips unchanged cell dimensions, and resizes again on reattachment', async () => {
+  let observeSize!: (entries: { contentRect: { width: number; height: number } }[]) => void
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(callback: typeof observeSize) { observeSize = callback }
+    observe() {}
+    disconnect() {}
+  })
+  const report = (width: number, height = 400) => observeSize([{ contentRect: { width, height } }])
+  await act(async () => root.render(<TerminalView sessionId="keyboard-test" />))
+  report(0, 0)
+  expect(mocks.resize).not.toHaveBeenCalled()
+  report(640)
+  report(641)
+  report(642)
+  expect(mocks.resize.mock.calls).toEqual([['keyboard-test', 80, 24]])
+  mocks.instances[0].cols = 81
+  report(648)
+  expect(mocks.resize).toHaveBeenLastCalledWith('keyboard-test', 81, 24)
+  await act(async () => root.render(null))
+  report(656)
+  expect(mocks.resize).toHaveBeenCalledTimes(2)
+  await act(async () => root.render(<TerminalView sessionId="keyboard-test" />))
+  report(648)
+  expect(mocks.resize).toHaveBeenCalledTimes(3)
+})
+
 it('disposes a background interactive agent without interrupting the visible terminal', async () => {
   useAgentStore.setState({ agents: [{ id: 'background', status: 'active', pid: 8 }] as Agent[] })
   await act(async () => root.render(<TerminalView sessionId="background" pid={8} />))

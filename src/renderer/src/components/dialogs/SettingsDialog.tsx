@@ -1058,6 +1058,7 @@ function ProvidersTab() {
   const { addToast } = useToastStore()
   const { providers, detectedProviders, defaultProvider, loading, reload, refresh } = useProviders()
   const [refreshing, setRefreshing] = useState(false)
+  const [customModels, setCustomModels] = useState<Record<string, boolean>>({})
   const [modelDrafts, setModelDrafts] = useState<Record<string, string>>({})
 
   useEffect(() => {
@@ -1093,9 +1094,9 @@ function ProvidersTab() {
     }
   }
 
-  const saveDefaultModel = async (providerId: string) => {
+  const saveDefaultModel = async (providerId: string, value = modelDrafts[providerId]) => {
     try {
-      await getApi().settings.set(`defaultModel.${providerId}`, modelDrafts[providerId] || '')
+      await getApi().settings.set(`defaultModel.${providerId}`, value || '')
       await reload()
       window.dispatchEvent(new CustomEvent('sorcerer:providers-updated'))
     } catch (err: any) {
@@ -1144,7 +1145,7 @@ function ProvidersTab() {
           const disabled = !provider.detected
           const hasSuggestedModels = provider.models.length > 0
           const currentModel = modelDrafts[provider.id] ?? provider.defaultModel
-          const isCustomModel = !!currentModel && !provider.models.includes(currentModel)
+          const isCustomModel = customModels[provider.id] || (!!currentModel && !provider.models.includes(currentModel))
           const statusBadge = disabled ? (
             <Tooltip label="Not detected on this system">
               <span className="provider-status-badge provider-status-badge--missing">Missing</span>
@@ -1186,6 +1187,7 @@ function ProvidersTab() {
                         <DialogSelect
                           value={isCustomModel ? '__custom__' : currentModel}
                           onChange={(nextValue) => {
+                            setCustomModels(current => ({ ...current, [provider.id]: nextValue === '__custom__' }))
                             if (nextValue === '__custom__') {
                               if (!isCustomModel) {
                                 setModelDrafts((current) => ({ ...current, [provider.id]: '' }))
@@ -1193,16 +1195,17 @@ function ProvidersTab() {
                               return
                             }
                             setModelDrafts((current) => ({ ...current, [provider.id]: nextValue }))
-                            setTimeout(() => saveDefaultModel(provider.id), 0)
+                            void saveDefaultModel(provider.id, nextValue)
                           }}
                           disabled={disabled}
                           style={{ width: 240 }}
                           options={[
+                            { value: '', label: 'Automatic' },
                             ...provider.models.map((model) => ({ value: model, label: model })),
                             { value: '__custom__', label: 'Custom…' }
                           ]}
                         />
-                        {(isCustomModel || currentModel === '') && (
+                        {isCustomModel && (
                           <input
                             className="settings-input provider-model-input"
                             value={currentModel}
