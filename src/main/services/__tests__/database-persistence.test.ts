@@ -40,6 +40,45 @@ describe('atomic database persistence', () => {
     reopened.close()
   }
 
+  it('recovers stale PTYs in one snapshot and skips writes on a clean startup', async () => {
+    db.addProject('p', 'Project', '/repo')
+    const session = { project_id: 'p', name: 'Session', branch: 'main', worktree_path: '/repo' }
+    db.addSession({ ...session, id: 'terminal', type: 'quick-terminal' })
+    db.addSession({ ...session, id: 'child', parent_session_id: 'terminal', team_name: 'mock-team' })
+    db.addSession({ ...session, id: 'archived', status: 'archived' })
+    db.updateSession('child', { pid: 123 })
+    db.addAgent({ id: 'agent', name: 'Agent' })
+    db.updateAgent('agent', { status: 'active', pid: 456 })
+    db.close()
+    const writes = vi.spyOn(fs, 'renameSync')
+    db = new DatabaseService({ recoverOnStartup: true })
+    await db.ensureReady()
+    expect(writes).toHaveBeenCalledTimes(1)
+    expect(db.getAgent('agent')).toMatchObject({ status: 'idle', pid: null })
+    expect(db.getSession('terminal')).toBeUndefined()
+    expect(db.getSession('child')).toMatchObject({ status: 'idle', pid: null, parent_session_id: null, team_name: null })
+    expect(db.getSession('archived')?.status).toBe('archived')
+    db.close()
+    writes.mockClear()
+    db = new DatabaseService({ recoverOnStartup: true })
+    await db.ensureReady()
+    expect(writes).not.toHaveBeenCalled()
+    expect(db.getSession('child')?.status).toBe('idle')
+  })
+
+  it('discards failed recovery without overwriting the saved database on close', async () => {
+    db.addProject('p', 'Project', '/repo')
+    db.addSession({ id: 'qt', project_id: 'p', name: 'Terminal', branch: 'main', worktree_path: '/repo', type: 'quick-terminal' })
+    db.close()
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('sharing violation') })
+    db = new DatabaseService({ recoverOnStartup: true })
+    await expect(db.ensureReady()).rejects.toThrow('sharing violation')
+    db.close()
+    db = new DatabaseService()
+    await db.ensureReady()
+    expect(db.getSession('qt')?.status).toBe('active')
+  })
+
   it('flushes and closes a same-directory snapshot before replacing, then reloads it', async () => {
     const write = vi.spyOn(fs, 'writeFileSync')
     const flush = vi.spyOn(fs, 'fsyncSync')

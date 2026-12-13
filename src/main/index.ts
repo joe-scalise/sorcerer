@@ -4,7 +4,9 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
-import { execSync } from 'child_process'
+import { execFile } from 'child_process'
+import { promisify } from 'util'
+import { CodexLiveIdentityCapture } from './services/codex-live-identity'
 import { PTYService } from './services/pty-service'
 import { DatabaseService } from './services/database-service'
 import { WorktreeService } from './services/worktree-service'
@@ -15,9 +17,9 @@ import { registerIPC, getGlobalApiServer } from './ipc/handlers'
 import { UpdateService } from './services/update-service'
 import { flushUpdateDrafts } from './services/update-restart'
 import { waitForUpdateTasks } from './services/wait-for-update-tasks'
-import { syncWorktrees, checkResumeFailed, canRecoverSessionByCwd, persistCodexSessionIdentity, markSessionResumeState, reconcileCodexSessions, persistSessionExitSummary, resolveSessionWorkingDirectory, resolveCodexExitThreadIdentity, extractCodexThreadIdFromOutput, codexThreadBelongsToCwd } from './ipc/shared-handlers'
+import { syncWorktrees, checkResumeFailed, canRecoverSessionByCwd, persistCodexSessionIdentity, markSessionResumeState, reconcileCodexSessions, persistSessionExitSummary, resolveSessionWorkingDirectory, resolveCodexExitThreadIdentity, codexThreadBelongsToCwd } from './ipc/shared-handlers'
 import { AgentOrchestrator } from './services/agent-orchestrator'
-import { refreshProviders as refreshProviderRegistry } from './services/provider-registry'
+import { cancelProviderRefresh, refreshProviders as refreshProviderRegistry } from './services/provider-registry'
 import { isExternalWebUrl, secureWindowContents } from './window-security'
 
 // Install before any BrowserWindow is created so popouts share the same boundary.
@@ -29,10 +31,11 @@ app.on('web-contents-created', (_event, contents) => {
 
 // On macOS/Linux, Electron doesn't inherit the user's shell PATH.
 // Fix process.env.PATH so spawned processes (e.g. 'claude') can be found.
-if (process.platform !== 'win32') {
+async function restoreShellPath(): Promise<void> {
+  if (process.platform === 'win32') return
   try {
     const userShell = process.env.SHELL || '/bin/bash'
-    const shellPath = execSync(`${userShell} -ilc 'echo -n $PATH'`, {
+    const { stdout: shellPath } = await promisify(execFile)(userShell, ['-ilc', 'echo -n $PATH'], {
       encoding: 'utf8',
       timeout: 5000
     })
@@ -98,6 +101,7 @@ async function prepareUpdateInstall(): Promise<void> {
   ptyService.setSpawnsBlocked(true)
   await flushUpdateDrafts(BrowserWindow.getAllWindows())
   isShuttingDown = true
+  cancelProviderRefresh(dbService)
   const server = getGlobalApiServer()
   resumeRemoteAfterUpdateFailure = server?.isRunning() ?? false
   server?.stop()
@@ -265,7 +269,7 @@ async function waitForStartupTasks(timeoutMs = 3000): Promise<void> {
 
 async function createWindow(): Promise<void> {
   // Initialize database first so we can read window bounds
-  dbService = new DatabaseService()
+  dbService = new DatabaseService({ recoverOnStartup: true })
   await dbService.ensureReady()
   processFeatureFlags = getFeatureFlags(dbService, processFeatureFlags)
 
@@ -311,28 +315,6 @@ async function createWindow(): Promise<void> {
     popoutService = new PopoutService(mainWindow)
     fileWatcherService = new FileWatcherService(mainWindow, dbService)
 
-    // Mark all previously-active sessions as idle (PTY processes died on app exit)
-    const staleSessions = dbService.listSessions().filter((s: any) => s.status === 'active')
-    for (const s of staleSessions) {
-      dbService.updateSession(s.id, { status: 'idle', pid: null })
-    }
-
-    // Same for agents — their PTY processes also die on app exit
-    const staleAgents = dbService.listAgents().filter((a: any) => a.status === 'active')
-    for (const a of staleAgents) {
-      dbService.updateAgent(a.id, { status: 'idle', pid: null })
-    }
-
-    // Clean up idle quick terminals — they can never be recovered
-    const idleQTs = dbService.listSessions().filter(
-      (s: any) => s.type === 'quick-terminal' && s.status === 'idle'
-    )
-    for (const qt of idleQTs) {
-      dbService.removeSession(qt.id)
-    }
-    if (idleQTs.length > 0) {
-      console.log(`[startup] Cleaned up ${idleQTs.length} idle quick terminal(s)`)
-    }
   } catch (err) {
     console.error('[startup] Service initialization failed:', err)
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -365,40 +347,42 @@ async function createWindow(): Promise<void> {
   }
 
   // Capture Codex thread IDs from live PTY output as soon as Codex prints them.
+  const liveIdentities = new Map<string, CodexLiveIdentityCapture | null>()
   ptyService.onOutput((sessionId, data) => {
-    void (async () => {
+    if (!liveIdentities.has(sessionId)) {
       const session = dbService.getSession(sessionId)
-      if (!session || session.provider !== 'codex' || session.type === 'quick-terminal') return
-
-      const scrollbackText = ptyService.scrollback.getScrollback(sessionId)
-      const extractedThreadId = extractCodexThreadIdFromOutput(scrollbackText)
-      if (!extractedThreadId) return
-      const cwd = resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
-      if (!cwd) return
-      if (!await codexThreadBelongsToCwd(extractedThreadId, cwd)) return
-      if (
-        extractedThreadId === session.provider_session_id &&
-        session.resume_status === 'ready' &&
-        session.provider_session_source === 'live-output'
-      ) return
-
-      persistCodexSessionIdentity(dbService, sessionId, extractedThreadId, 'live-output')
-      console.log(`[codex-thread] ${sessionId}: captured ${extractedThreadId} from live-output`)
-    })().catch((err) => {
-      console.error(`[codex-thread] ${sessionId}: failed to persist live-output identity`, err)
-    })
+      const capture = session?.provider === 'codex' && session.type !== 'quick-terminal'
+        ? new CodexLiveIdentityCapture(
+            async id => {
+              const cwd = resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
+              return !!cwd && codexThreadBelongsToCwd(id, cwd)
+            },
+            id => {
+              const current = dbService.getSession(sessionId)
+              if (!current || (current.provider_session_id === id && current.resume_status === 'ready' &&
+                  current.provider_session_source === 'live-output')) return
+              persistCodexSessionIdentity(dbService, sessionId, id, 'live-output')
+            },
+            error => console.error(`[codex-thread] ${sessionId}: failed to persist live-output identity`, error)
+          )
+        : null
+      liveIdentities.set(sessionId, capture)
+    }
+    liveIdentities.get(sessionId)?.append(data)
   })
 
   // Detect failed resumes (e.g. "No conversation found to continue")
-  ptyService.onExit((sessionId, exitCode) => {
-    let scrollbackText = ''
+  ptyService.onExit((sessionId, exitCode, stopRequested) => {
+    liveIdentities.get(sessionId)?.stop()
+    liveIdentities.delete(sessionId)
+    const scrollbackText = ptyService.scrollback.getScrollback(sessionId)
+    const reason = checkResumeFailed(sessionId, scrollbackText, stopRequested)
     let session: any | undefined
     try {
-      scrollbackText = ptyService.scrollback.getScrollback(sessionId)
       session = dbService.getSession(sessionId)
       const agent = session ? null : dbService.getAgent(sessionId)
 
-      if (session) {
+      if (session && session.status !== 'archived' && session.status !== 'deleted') {
         dbService.updateSession(sessionId, { status: 'idle', pid: null })
       } else if (agent) {
         dbService.updateAgent(sessionId, { status: 'idle', pid: null })
@@ -423,10 +407,11 @@ async function createWindow(): Promise<void> {
       return
     }
 
+    let persistenceTask: Promise<void> | undefined
     if (session && session.provider === 'codex' && session.type !== 'quick-terminal') {
       const cwd = resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
       const allowCwdRecovery = canRecoverSessionByCwd(dbService, session)
-      const persistenceTask = (async () => {
+      persistenceTask = (async () => {
         const { providerSessionId, source } = await resolveCodexExitThreadIdentity(session, scrollbackText, {
           cwd,
           allowCwdRecovery
@@ -449,7 +434,6 @@ async function createWindow(): Promise<void> {
       trackExitPersistence(persistenceTask)
     }
 
-    const reason = checkResumeFailed(sessionId, scrollbackText)
     if (reason) {
       console.log(`[resume-failed] ${sessionId}: ${reason} (exit code ${exitCode})`)
       if (session) {
@@ -458,10 +442,15 @@ async function createWindow(): Promise<void> {
         )
       }
       // Notify renderer
-      if (mainWindow && !mainWindow.isDestroyed()) {
-        mainWindow.webContents.send('session:resume-failed', { sessionId, reason })
+      try {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('session:resume-failed', { sessionId, reason })
+        }
+      } catch {
+        // The window can close while its terminal exit is being persisted.
       }
     }
+    return persistenceTask
   })
 
   // Note: Scheduled agents are managed by the AgentOrchestrator (schedule-based).
@@ -489,19 +478,16 @@ async function createWindow(): Promise<void> {
   })
 
   setImmediate(() => {
-    const startupTask = (async () => {
-      if (isShuttingDown) return
-      try {
-        refreshProviderRegistry(dbService)
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('providers:updated')
-        }
-      } catch (err) {
-        console.error('[providers] Startup refresh failed (non-fatal):', err)
+    if (isShuttingDown) return
+    trackStartupTask(refreshProviderRegistry(dbService).then(() => {
+      if (!isShuttingDown && mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('providers:updated')
       }
+    }).catch(err => {
+      if (!isShuttingDown) console.error('[providers] Startup refresh failed (non-fatal):', err)
+    }))
 
-      if (isShuttingDown) return
-
+    const startupTask = (async () => {
       try {
         const result = await reconcileCodexSessions(dbService)
         if (result.updated > 0) {
@@ -513,28 +499,12 @@ async function createWindow(): Promise<void> {
 
       if (isShuttingDown) return
 
-      // One-time cleanup: clear mock team_name values from sessions
-      try {
-        if (!dbService.getSetting('teamLinkCleanupDone')) {
-          const allSessions = dbService.listSessions()
-          for (const s of allSessions) {
-            if (s.team_name) {
-              dbService.updateSession(s.id, { team_name: null })
-            }
-          }
-          dbService.setSetting('teamLinkCleanupDone', '1')
-        }
-      } catch (err) {
-        console.error('[startup] Team cleanup failed:', err)
-      }
-
-      if (isShuttingDown) return
-
       // Crash recovery: auto-commit orphaned worktrees
       try {
         const allProjects = dbService.listProjects()
         const allSessions = dbService.listSessions()
         for (const project of allProjects) {
+          if (isShuttingDown) return
           try {
             const gitDir = path.join(project.path as string, '.git')
             if (!fs.existsSync(gitDir)) continue
@@ -543,6 +513,7 @@ async function createWindow(): Promise<void> {
             const root = worktreeService.getWorkspacesRoot()
 
             for (const wt of worktrees) {
+              if (isShuttingDown) return
               if (!wt.startsWith(root)) continue
 
               const hasSession = allSessions.some(
@@ -572,6 +543,7 @@ async function createWindow(): Promise<void> {
         const services = { db: dbService, pty: ptyService, worktree: worktreeService, fileWatcher: fileWatcherService }
         const allProjects = dbService.listProjects()
         for (const project of allProjects) {
+          if (isShuttingDown) return
           try {
             const result = await syncWorktrees(services, project.id)
             if (result.created > 0 || result.removed > 0) {
@@ -592,8 +564,9 @@ async function createWindow(): Promise<void> {
         const autoStartAgents = (getFeatureFlags(dbService).standaloneAgents ? dbService.listAgents() : []).filter((a: any) => a.auto_start === 1 && a.mission)
         if (autoStartAgents.length > 0) {
           for (const agent of autoStartAgents) {
+            if (isShuttingDown) return
             try {
-              agentOrchestrator?.runNow(agent.id)
+              await agentOrchestrator?.runNow(agent.id)
               console.log(`[startup] Auto-started agent: ${agent.name}`)
             } catch (err) {
               console.error(`[startup] Failed to auto-start agent ${agent.name}:`, err)
@@ -717,7 +690,7 @@ async function createWindow(): Promise<void> {
   })
 }
 
-if (ownsDatabaseLock) app.whenReady().then(() => {
+if (ownsDatabaseLock) Promise.all([app.whenReady(), restoreShellPath()]).then(() => {
   void createWindow().catch((err) => {
     console.error('[startup] Window creation failed:', err)
     if (process.platform !== 'darwin') {
@@ -744,6 +717,8 @@ app.on('second-instance', () => {
 
 app.on('before-quit', () => {
   isShuttingDown = true
+  ptyService?.setSpawnsBlocked(true)
+  if (dbService) cancelProviderRefresh(dbService)
   updateService?.stop()
 })
 
@@ -751,12 +726,15 @@ app.on('window-all-closed', () => {
   void (async () => {
     try {
       isShuttingDown = true
+      ptyService?.setSpawnsBlocked(true)
+      if (dbService) cancelProviderRefresh(dbService)
+      agentOrchestrator?.stop()
+      getGlobalApiServer()?.stop()
       flushWindowBounds()
       // Give PTY exit handlers a brief chance to persist final state before the DB closes.
       if (ptyService) await ptyService.killAllAndWait()
       await waitForExitPersistence()
       await waitForStartupTasks()
-      agentOrchestrator?.stop()
       agentOrchestrator = null
       if (rateLimitsDebounceTimer) {
         clearTimeout(rateLimitsDebounceTimer)
@@ -767,12 +745,6 @@ app.on('window-all-closed', () => {
         rateLimitsWatcher = null
       }
       if (fileWatcherService) fileWatcherService.close()
-
-      // Stop remote access server
-      import('./ipc/handlers').then(({ getGlobalApiServer }) => {
-        const server = getGlobalApiServer()
-        if (server) server.stop()
-      }).catch(() => {})
 
       if (dbService) {
         try {

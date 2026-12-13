@@ -15,7 +15,7 @@ export interface ProviderExternalSession {
 
 export interface ProviderSessionBackend {
   label: string
-  fresh(): ProviderSessionPlan
+  fresh(): Promise<ProviderSessionPlan>
   resume(id: string | null | undefined, cwd: string): ProviderSessionPlan
   validate(id: string | null | undefined, cwd: string): boolean
   discover(): ProviderExternalSession[]

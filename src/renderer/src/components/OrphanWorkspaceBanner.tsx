@@ -69,13 +69,19 @@ export function OrphanWorkspaceBanner() {
   const addToast = useToastStore((s) => s.addToast)
 
   useEffect(() => {
-    Promise.all([
-      getApi().workspace.scanOrphans(),
-      getFeatures().standaloneAgents ? getApi().workspace.scanOrphanAgents() : Promise.resolve([])
-    ]).then(([workspaces, agents]: [OrphanWorkspace[], OrphanAgent[]]) => {
-      setOrphans(workspaces)
-      setOrphanAgents(agents)
+    let cancelled = false
+    queueMicrotask(() => {
+      if (cancelled) return
+      void getApi().workspace.scanOrphans().then((workspaces) => {
+        if (!cancelled) setOrphans(workspaces)
+      }).catch((error) => console.error('Could not scan workspace folders:', error))
+      if (getFeatures().standaloneAgents) {
+        void getApi().workspace.scanOrphanAgents().then((agents) => {
+          if (!cancelled) setOrphanAgents(agents)
+        }).catch((error) => console.error('Could not scan agent folders:', error))
+      }
     })
+    return () => { cancelled = true }
   }, [])
 
   if (orphans.length === 0 && orphanAgents.length === 0) return null

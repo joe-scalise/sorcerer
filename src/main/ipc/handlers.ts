@@ -178,9 +178,8 @@ export function registerIPC(
 
   // ── Workspace orphan detection ─────────────────────────────
 
-  ipcMain.handle('workspace:scan-orphans', () => {
+  ipcMain.handle('workspace:scan-orphans', async () => {
     const root = worktreeService.getWorkspacesRoot()
-    if (!fs.existsSync(root)) return []
 
     const projects = dbService.listProjects()
     const knownNames = new Set(projects.map((p: any) => path.basename(p.path)))
@@ -189,7 +188,13 @@ export function registerIPC(
     const dismissedRaw = dbService.getSetting('dismissedWorkspaces')
     const dismissed = new Set<string>(dismissedRaw ? JSON.parse(dismissedRaw) : [])
 
-    const entries = fs.readdirSync(root, { withFileTypes: true })
+    let entries: fs.Dirent[]
+    try {
+      entries = await fs.promises.readdir(root, { withFileTypes: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
     const orphans: { dirName: string; sessionCount: number; fullPath: string; lastModified: string; diskSize: number }[] = []
 
     for (const entry of entries) {
@@ -203,12 +208,12 @@ export function registerIPC(
       let lastModified = new Date(0)
       let diskSize = 0
       try {
-        const children = fs.readdirSync(dirPath, { withFileTypes: true })
+        const children = await fs.promises.readdir(dirPath, { withFileTypes: true })
         for (const child of children) {
           if (child.isDirectory()) {
             sessionCount++
             try {
-              const stat = fs.statSync(path.join(dirPath, child.name))
+              const stat = await fs.promises.stat(path.join(dirPath, child.name))
               if (stat.mtime > lastModified) lastModified = stat.mtime
               diskSize += stat.size
             } catch { /* skip */ }
@@ -217,8 +222,10 @@ export function registerIPC(
       } catch { /* skip unreadable */ }
 
       if (sessionCount > 0) {
-        const dirStat = fs.statSync(dirPath)
-        if (dirStat.mtime > lastModified) lastModified = dirStat.mtime
+        try {
+          const dirStat = await fs.promises.stat(dirPath)
+          if (dirStat.mtime > lastModified) lastModified = dirStat.mtime
+        } catch { continue }
         orphans.push({ dirName: entry.name, sessionCount, fullPath: dirPath, lastModified: lastModified.toISOString(), diskSize })
       }
     }
@@ -237,10 +244,9 @@ export function registerIPC(
 
   // ── Agent orphan detection ──────────────────────────────────
 
-  ipcMain.handle('workspace:scan-orphan-agents', () => {
+  ipcMain.handle('workspace:scan-orphan-agents', async () => {
     if (!getFeatureFlags(dbService).standaloneAgents) return []
     const agentsRoot = path.join(os.homedir(), '.sorcerer', 'agents')
-    if (!fs.existsSync(agentsRoot)) return []
 
     const knownAgents = dbService.listAgents()
     const knownIds = new Set(knownAgents.map((a: any) => a.id))
@@ -248,7 +254,13 @@ export function registerIPC(
     const dismissedRaw = dbService.getSetting('dismissedAgents')
     const dismissed = new Set<string>(dismissedRaw ? JSON.parse(dismissedRaw) : [])
 
-    const entries = fs.readdirSync(agentsRoot, { withFileTypes: true })
+    let entries: fs.Dirent[]
+    try {
+      entries = await fs.promises.readdir(agentsRoot, { withFileTypes: true })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+      throw error
+    }
     const orphans: { dirName: string; agentName: string; fullPath: string; hasManifest: boolean; manifest?: any; lastModified: string; fileCount: number }[] = []
 
     for (const entry of entries) {
@@ -262,25 +274,23 @@ export function registerIPC(
       let manifest: any = null
       let agentName = entry.name
 
-      if (fs.existsSync(manifestPath)) {
-        try {
-          manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'))
-          hasManifest = true
-          if (manifest.name) agentName = manifest.name
-        } catch { /* ignore corrupt manifest */ }
-      }
+      try {
+        manifest = JSON.parse(await fs.promises.readFile(manifestPath, 'utf8'))
+        hasManifest = true
+        if (manifest.name) agentName = manifest.name
+      } catch { /* manifest is optional */ }
 
       // Gather directory stats
       let lastModified = new Date(0)
       let fileCount = 0
       try {
-        const dirStat = fs.statSync(dirPath)
+        const dirStat = await fs.promises.stat(dirPath)
         lastModified = dirStat.mtime
-        const children = fs.readdirSync(dirPath)
+        const children = await fs.promises.readdir(dirPath)
         fileCount = children.length
         for (const child of children) {
           try {
-            const childStat = fs.statSync(path.join(dirPath, child))
+            const childStat = await fs.promises.stat(path.join(dirPath, child))
             if (childStat.mtime > lastModified) lastModified = childStat.mtime
           } catch { /* skip */ }
         }
@@ -1046,26 +1056,26 @@ export function registerIPC(
       ?? dbService.revokeMobileDevice(deviceId)
   })
 
-  // Electron-only: uses child_process execSync and Windows registry
-  ipcMain.handle('system:accountPicture', () => {
+  ipcMain.handle('system:accountPicture', async () => {
     // Windows: read account picture path from registry
     if (process.platform !== 'win32') return null
     try {
-      const { execSync } = require('child_process')
+      const { execFile } = await import('child_process')
+      const { promisify } = await import('util')
+      const queryRegistry = promisify(execFile)
+      const options = { encoding: 'utf8' as const, timeout: 4000, windowsHide: true }
       const regPath = 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AccountPicture\\Users'
-      const sidOutput = execSync(`reg query "${regPath}" /f * /k`, { encoding: 'utf8' })
+      const { stdout: sidOutput } = await queryRegistry('reg.exe', ['query', regPath, '/f', '*', '/k'], options)
       // Find the SID subkey for the current user
       const sidMatch = sidOutput.match(new RegExp(`${regPath.replace(/\\/g, '\\\\')}\\\\(S-[\\d-]+)`, 'i'))
       if (!sidMatch) return null
       const sid = sidMatch[1]
       // Query the Image96 value (good size for avatars)
-      const imgOutput = execSync(`reg query "${regPath}\\${sid}" /v Image96`, { encoding: 'utf8' })
+      const { stdout: imgOutput } = await queryRegistry('reg.exe', ['query', `${regPath}\\${sid}`, '/v', 'Image96'], options)
       const pathMatch = imgOutput.match(/Image96\s+REG_SZ\s+(.+)/i)
       if (!pathMatch) return null
       const imgPath = pathMatch[1].trim()
-      if (!fs.existsSync(imgPath)) return null
-      // Read and return as data URL
-      const buf = fs.readFileSync(imgPath)
+      const buf = await fs.promises.readFile(imgPath)
       const ext = path.extname(imgPath).slice(1) || 'jpg'
       return `data:image/${ext};base64,${buf.toString('base64')}`
     } catch {

@@ -10,11 +10,12 @@ import '@xterm/xterm/css/xterm.css'
 
 interface TerminalViewProps {
   sessionId: string
+  pid?: number | null
   isFocused?: boolean
 }
 
 // Cache terminal instances so they survive React re-renders
-const terminalCache = new Map<string, { terminal: Terminal; fitAddon: FitAddon; attached: boolean; _ipcCleanup?: () => void }>()
+const terminalCache = new Map<string, { terminal: Terminal; fitAddon: FitAddon; pid?: number | null; attached: boolean; _ipcCleanup?: () => void }>()
 
 // Module-level font size — loaded lazily on first terminal mount, kept in sync via custom event
 let terminalFontSize = 13
@@ -64,39 +65,19 @@ export function focusTerminal(sessionId: string): void {
   if (cached) cached.terminal.focus()
 }
 
-export function TerminalView({ sessionId, isFocused }: TerminalViewProps) {
+export function TerminalView({ sessionId, pid, isFocused }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const cleanupRef = useRef<(() => void) | null>(null)
-  const [exited, setExited] = useState(false)
-  const restartSession = useSessionStore((s) => s.restartSession)
-  const restartAgent = useAgentStore((s) => s.restartAgent)
-
-  // Check if this is an auto-restart agent
-  const autoRestartAgent = useAgentStore((s) => {
-    const a = s.agents.find((a) => a.id === sessionId)
-    return a?.auto_restart && a?.mission ? a : null
-  })
-
-  const handleRestart = async () => {
-    setExited(false)
-    const cached = terminalCache.get(sessionId)
-    if (cached) {
-      cached.terminal.clear()
-    }
-    // Determine if this is a session or an agent
-    const session = useSessionStore.getState().sessions.find((s) => s.id === sessionId)
-    if (session) {
-      await restartSession(sessionId)
-    } else {
-      await restartAgent(sessionId)
-    }
-  }
-
   const attach = useCallback(() => {
     if (!containerRef.current) return
     ensureFontSizeLoaded()
 
     let cached = terminalCache.get(sessionId)
+    // A restart can replace a running PTY without unmounting this panel.
+    if (cached && pid != null && cached.pid != null && pid !== cached.pid) {
+      disposeTerminal(sessionId)
+      cached = undefined
+    }
     if (!cached) {
       const theme = getAppliedTheme()
 
@@ -116,7 +97,7 @@ export function TerminalView({ sessionId, isFocused }: TerminalViewProps) {
       const fitAddon = new FitAddon()
       terminal.loadAddon(fitAddon)
 
-      cached = { terminal, fitAddon, attached: false }
+      cached = { terminal, fitAddon, pid, attached: false }
       terminalCache.set(sessionId, cached)
 
       // Intercept Ctrl+I before xterm processes it (Ctrl+I = Tab in terminal)
@@ -175,6 +156,12 @@ export function TerminalView({ sessionId, isFocused }: TerminalViewProps) {
       })
 
       const unsubExit = getApi().terminal.onExit(sessionId, (exitCode: number) => {
+        if (useSessionStore.getState().sessions.some((s) => s.id === sessionId)) {
+          // The store replaces this run with the idle panel and disposes its
+          // terminal, even when the user is currently viewing another session.
+          useSessionStore.getState().updateSessionInStore(sessionId, { status: 'idle', pid: null })
+          return
+        }
         // Check if this is a scheduled agent — if so, don't show exit overlay
         const agent = useAgentStore.getState().agents.find((a) => a.id === sessionId)
         if (agent?.mission && agent?.schedule_minutes > 0) {
@@ -185,15 +172,7 @@ export function TerminalView({ sessionId, isFocused }: TerminalViewProps) {
           // Don't set exited=true — terminal stays open, orchestrator will respawn
           return
         }
-        terminal.writeln(`\r\n\x1b[90m[Process exited with code ${exitCode}]\x1b[0m`)
-        setExited(true)
-        // Update whichever store owns this ID
-        const sess = useSessionStore.getState().sessions.find((s) => s.id === sessionId)
-        if (sess) {
-          useSessionStore.getState().updateSessionInStore(sessionId, { status: 'idle', pid: null })
-        } else {
-          useAgentStore.getState().updateAgentInStore(sessionId, { status: 'idle', pid: null })
-        }
+        useAgentStore.getState().updateAgentInStore(sessionId, { status: 'idle', pid: null })
       })
 
       cached._ipcCleanup = () => {
@@ -202,6 +181,7 @@ export function TerminalView({ sessionId, isFocused }: TerminalViewProps) {
       }
     }
 
+    if (pid != null) cached.pid = pid
     const { terminal, fitAddon } = cached
 
     if (!cached.attached) {
@@ -216,7 +196,7 @@ export function TerminalView({ sessionId, isFocused }: TerminalViewProps) {
       }
     }
 
-    requestAnimationFrame(() => {
+    const fitFrame = requestAnimationFrame(() => {
       try {
         fitAddon.fit()
         getApi().terminal.resize(sessionId, terminal.cols, terminal.rows)
@@ -236,9 +216,10 @@ export function TerminalView({ sessionId, isFocused }: TerminalViewProps) {
     resizeObserver.observe(containerRef.current)
 
     cleanupRef.current = () => {
+      cancelAnimationFrame(fitFrame)
       resizeObserver.disconnect()
     }
-  }, [sessionId])
+  }, [sessionId, pid])
 
   useEffect(() => {
     attach()
@@ -255,11 +236,12 @@ export function TerminalView({ sessionId, isFocused }: TerminalViewProps) {
     if (!isFocused) return
     const cached = terminalCache.get(sessionId)
     if (cached) {
-      requestAnimationFrame(() => {
+      const frame = requestAnimationFrame(() => {
         cached.terminal.focus()
       })
+      return () => cancelAnimationFrame(frame)
     }
-  }, [sessionId, isFocused])
+  }, [sessionId, pid, isFocused])
 
   // Dictation input overlay — scoped to this panel
   const [dictationOpen, setDictationOpen] = useState(false)
@@ -322,17 +304,6 @@ export function TerminalView({ sessionId, isFocused }: TerminalViewProps) {
               <kbd>Enter</kbd> type <kbd>Esc</kbd> cancel
             </div>
           </div>
-        </div>
-      )}
-      {exited && (
-        <div className="terminal-restart-overlay">
-          <button className="terminal-restart-btn" onClick={handleRestart}>
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M11.534 7h3.932a.25.25 0 0 1 .192.41l-1.966 2.36a.25.25 0 0 1-.384 0l-1.966-2.36a.25.25 0 0 1 .192-.41zm-11 2h3.932a.25.25 0 0 0 .192-.41L2.692 6.23a.25.25 0 0 0-.384 0L.342 8.59A.25.25 0 0 0 .534 9z" />
-              <path fillRule="evenodd" d="M8 3c-1.552 0-2.94.707-3.857 1.818a.5.5 0 1 1-.771-.636A6.002 6.002 0 0 1 13.917 7H12.9A5.002 5.002 0 0 0 8 3zM3.1 9a5.002 5.002 0 0 0 8.757 2.182.5.5 0 1 1 .771.636A6.002 6.002 0 0 1 2.083 9H3.1z" />
-            </svg>
-            Restart Session
-          </button>
         </div>
       )}
     </div>

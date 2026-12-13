@@ -1,7 +1,6 @@
 import React from 'react'
 import ReactDOM from 'react-dom/client'
-import { App } from './App'
-import { PopoutApp } from './PopoutApp'
+import { getApi, initRemoteClient } from './api/client'
 import { isPopout } from './popout'
 import { getThemeById, applyTheme } from './themes'
 import './styles/index.css'
@@ -24,14 +23,12 @@ async function boot() {
       return
     }
     const baseUrl = window.location.origin
-    const { initRemoteClient } = await import('./api/client')
     await initRemoteClient(baseUrl, token)
   }
 
-  await loadFeatures()
-
   // Popout windows get a minimal chrome-less view
   if (isPopout()) {
+    const [{ PopoutApp }] = await Promise.all([import('./PopoutApp'), loadFeatures()])
     ReactDOM.createRoot(document.getElementById('root')!).render(
       <React.StrictMode>
         <PopoutApp />
@@ -41,8 +38,11 @@ async function boot() {
   }
 
   // Apply persisted theme before first render to avoid color flash
-  const { getApi } = await import('./api/client')
-  const themeId = await getApi().settings.get('theme')
+  const [{ App }, themeId] = await Promise.all([
+    import('./App'),
+    getApi().settings.get('theme'),
+    loadFeatures()
+  ])
   applyTheme(getThemeById(themeId || 'default'))
 
   ReactDOM.createRoot(document.getElementById('root')!).render(

@@ -11,7 +11,7 @@ interface AgentState {
   groups: AgentGroup[]
   loading: boolean
 
-  loadAgents: () => Promise<void>
+  loadAgents: () => Promise<boolean>
   addAgent: (data: {
     id?: string; name: string; description?: string; system_prompt?: string; mcp_config?: string;
     bypass_permissions?: boolean; remote_control?: boolean;
@@ -35,7 +35,7 @@ interface AgentState {
   moveAgentToGroup: (agentId: string, groupId: string | null) => Promise<void>
 }
 
-export const useAgentStore = create<AgentState>((set) => ({
+export const useAgentStore = create<AgentState>((set, get) => ({
   agents: [],
   groups: [],
   loading: false,
@@ -45,9 +45,11 @@ export const useAgentStore = create<AgentState>((set) => ({
     try {
       const agents = await getApi().agent.list()
       set({ agents, loading: false })
+      return true
     } catch (err) {
       console.error('[agent-store] loadAgents failed:', err)
       set({ loading: false })
+      return false
     }
   },
 
@@ -123,7 +125,6 @@ export const useAgentStore = create<AgentState>((set) => ({
 
   resumeAgent: async (id) => {
     try {
-      disposeTerminal(id)
       const agent = await getApi().agent.resume(id)
       if (agent) {
         set((state) => ({
@@ -137,7 +138,6 @@ export const useAgentStore = create<AgentState>((set) => ({
 
   restartAgent: async (id) => {
     try {
-      disposeTerminal(id)
       const agent = await getApi().agent.restart(id)
       if (agent) {
         set((state) => ({
@@ -152,11 +152,7 @@ export const useAgentStore = create<AgentState>((set) => ({
   killAgent: async (id) => {
     try {
       await getApi().agent.kill(id)
-      set((state) => ({
-        agents: state.agents.map((a) =>
-          a.id === id ? { ...a, status: 'idle' as const, pid: null } : a
-        )
-      }))
+      get().updateAgentInStore(id, { status: 'idle', pid: null })
     } catch (err) {
       console.error('[agent-store] killAgent failed:', err)
     }
@@ -174,6 +170,11 @@ export const useAgentStore = create<AgentState>((set) => ({
   },
 
   updateAgentInStore: (id, updates) => {
+    const agent = get().agents.find((item) => item.id === id)
+    if (!agent) return
+    if (updates.status === 'archived' || (updates.status === 'idle' && !(agent.mission && agent.schedule_minutes > 0))) {
+      disposeTerminal(id)
+    }
     set((state) => ({
       agents: state.agents.map((a) =>
         a.id === id ? { ...a, ...updates } : a

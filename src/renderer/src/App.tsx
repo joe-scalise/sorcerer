@@ -24,158 +24,56 @@ import { useProjectStore } from './stores/useProjectStore'
 import { useSessionStore } from './stores/useSessionStore'
 import { useAgentStore } from './stores/useAgentStore'
 import { getFeatures } from './features'
-import { restoreSplitLayout } from './utils/restoreSplitLayout'
+import { useWorkspaceRestore } from './hooks/useWorkspaceRestore'
 import { useTeamStore } from './stores/useTeamStore'
 import { useQuickNotesStore } from './stores/useQuickNotesStore'
 import { useToastStore } from './stores/useToastStore'
-import { useUIStore, findLeaf } from './stores/useUIStore'
-import type { Agent, Session, SplitNode } from './types'
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => window.setTimeout(resolve, ms))
-}
-
-function isQuickNotesPanelId(id: string): boolean {
-  return /^quicknotes:(session|agent):.+$/.test(id)
-}
-
-function panelTargetExists(id: string, sessions: Session[], agents: Agent[]): boolean {
-  if (isQuickNotesPanelId(id)) {
-    const match = id.match(/^quicknotes:(session|agent):(.+)$/)
-    if (!match) return false
-    const [, parentType, parentId] = match
-    return parentType === 'session'
-      ? sessions.some((session) => session.id === parentId)
-      : agents.some((agent) => agent.id === parentId)
-  }
-
-  return sessions.some((session) => session.id === id) || agents.some((agent) => agent.id === id)
-}
-
-function splitTreeHasLeafId(node: SplitNode | null, leafId: string | null): boolean {
-  if (!node || !leafId) return false
-  if (node.type === 'leaf') return node.id === leafId
-  return splitTreeHasLeafId(node.children[0], leafId) || splitTreeHasLeafId(node.children[1], leafId)
-}
-
-function findFirstLeafSessionId(node: SplitNode | null): string | null {
-  if (!node) return null
-  if (node.type === 'leaf') return node.sessionId
-  return findFirstLeafSessionId(node.children[0]) || findFirstLeafSessionId(node.children[1])
-}
-
-function buildPopoutEntityName(panelId: string, sessions: Session[], agents: Agent[]): string | null {
-  const session = sessions.find((entry) => entry.id === panelId)
-  if (session) return session.name
-
-  const agent = agents.find((entry) => entry.id === panelId)
-  if (agent) return agent.name
-
-  return null
-}
+import { useUIStore } from './stores/useUIStore'
 
 export function App() {
   useKeyboardShortcuts()
   const [briefingOpen, setBriefingOpen] = useState(false)
-  const [layoutReady, setLayoutReady] = useState(false)
-  const [layoutRestored, setLayoutRestored] = useState(false)
+  const workspace = useWorkspaceRestore()
   const closeBriefing = useCallback(() => setBriefingOpen(false), [])
-  const sessions = useSessionStore((s) => s.sessions)
-  const agents = useAgentStore((s) => s.agents)
+  const activeDialog = useUIStore((s) => s.activeDialog)
   const briefingConfigRef = useRef({ autoIdle: false, idleMinutes: 15, provider: 'anthropic' })
-  const needsResumeRefresh = sessions.some((session) =>
+  const needsResumeRefresh = useSessionStore((s) => s.sessions.some((session) =>
     session.type !== 'quick-terminal' &&
     session.provider === 'codex' &&
     (
       session.resume_status === 'launching' ||
       (session.status === 'active' && !session.provider_session_id)
     )
-  )
+  ))
 
   useEffect(() => {
     if (!needsResumeRefresh) return
 
-    const interval = setInterval(() => {
-      void useSessionStore.getState().loadSessions()
-    }, 3000)
-
-    return () => clearInterval(interval)
+    let cancelled = false
+    const refresh = async () => {
+      await useSessionStore.getState().loadSessions()
+      if (!cancelled) timer = window.setTimeout(refresh, 3000)
+    }
+    let timer = window.setTimeout(refresh, 3000)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
   }, [needsResumeRefresh])
 
   useEffect(() => {
-    if (!layoutReady || layoutRestored) return
-
-    const isDevRuntime = window.location.protocol === 'http:'
-    const validTarget = (id: string) => panelTargetExists(id, sessions, agents)
-    const uiState = useUIStore.getState()
-    const sanitizedSplitRoot = uiState.splitRoot ? restoreSplitLayout(uiState.splitRoot, validTarget) : null
-    const nextFocusedPanelId = splitTreeHasLeafId(sanitizedSplitRoot, uiState.focusedPanelId)
-      ? uiState.focusedPanelId
-      : null
-    const nextMaximizedPanelId = splitTreeHasLeafId(sanitizedSplitRoot, uiState.maximizedPanelId)
-      ? uiState.maximizedPanelId
-      : null
-    const activeSessionId = useSessionStore.getState().activeSessionId
-
-    useUIStore.setState({
-      splitRoot: sanitizedSplitRoot,
-      focusedPanelId: nextFocusedPanelId,
-      maximizedPanelId: nextMaximizedPanelId
+    if (workspace.status !== 'ready') return
+    // Teams auto-link against the session inventory.
+    void useTeamStore.getState().loadTeams().then(() => {
+      const { sessions } = useSessionStore.getState()
+      const { expandedSessions } = useUIStore.getState()
+      const next = new Set(expandedSessions)
+      for (const session of sessions) {
+        if (session.team_name) next.add(session.id)
+      }
+      if (next.size !== expandedSessions.size) useUIStore.setState({ expandedSessions: next })
     })
-
-    if (sanitizedSplitRoot) {
-      const focusedLeaf = nextFocusedPanelId ? findLeaf(sanitizedSplitRoot, nextFocusedPanelId) : null
-      useSessionStore.setState({
-        activeSessionId: focusedLeaf?.sessionId || findFirstLeafSessionId(sanitizedSplitRoot)
-      })
-    } else if (activeSessionId && !validTarget(activeSessionId)) {
-      useSessionStore.setState({ activeSessionId: null })
-    }
-
-    const validPopouts = Array.from(uiState.poppedOutSessionIds).filter((panelId) =>
-      sessions.some((session) => session.id === panelId) || agents.some((agent) => agent.id === panelId)
-    )
-    useUIStore.setState({ poppedOutSessionIds: new Set(validPopouts) })
-
-    let cancelled = false
-
-    const restorePopouts = async () => {
-      const restoreDelayMs = isDevRuntime ? 1200 : 0
-      const restoreInitialDelayMs = isDevRuntime ? 1500 : 0
-
-      if (restoreInitialDelayMs > 0) {
-        await delay(restoreInitialDelayMs)
-      }
-
-      for (const panelId of validPopouts) {
-        if (cancelled) return
-        const entityName = buildPopoutEntityName(panelId, sessions, agents)
-        if (!entityName) continue
-        try {
-          await getApi().popout.open('terminal', panelId, entityName)
-        } catch (error) {
-          console.error('Could not restore saved popout:', error)
-          const remaining = new Set(useUIStore.getState().poppedOutSessionIds)
-          remaining.delete(panelId)
-          useUIStore.setState({ poppedOutSessionIds: remaining })
-          useToastStore.getState().addToast('Could not reopen a saved window. Its content is available in the sidebar.', 'error')
-        }
-        if (restoreDelayMs > 0) {
-          await delay(restoreDelayMs)
-        }
-      }
-
-      if (!cancelled) {
-        setLayoutRestored(true)
-      }
-    }
-
-    void restorePopouts()
-
-    return () => {
-      cancelled = true
-    }
-  }, [layoutReady, layoutRestored, sessions, agents])
+  }, [workspace.status])
 
   useEffect(() => {
     // Set platform class on <html> for OS-specific CSS (e.g. macOS traffic lights)
@@ -183,12 +81,10 @@ export function App() {
     if (platform) document.documentElement.dataset.platform = platform
 
     const { loadProjects, loadGroups } = useProjectStore.getState()
-    const { loadSessions } = useSessionStore.getState()
-    const { loadAgents, loadAgentGroups } = useAgentStore.getState()
+    const { loadAgentGroups } = useAgentStore.getState()
     const { loadTeams, loadTasks } = useTeamStore.getState()
 
     // Load all data on mount
-    const agentsPromise = getFeatures().standaloneAgents ? loadAgents() : Promise.resolve()
     const agentGroupsPromise = (getFeatures().standaloneAgents ? loadAgentGroups() : Promise.resolve()).then(() => {
       const agentGroups = useAgentStore.getState().groups
       const { expandedGroups } = useUIStore.getState()
@@ -223,27 +119,8 @@ export function App() {
         useUIStore.setState({ expandedProjects: expanded })
       }
     })
-    // Load sessions first, then teams (teams trigger auto-link which needs sessions in store)
-    loadSessions().then(() => {
-      return loadTeams()
-    }).then(() => {
-      const sessions = useSessionStore.getState().sessions
-      const { expandedSessions } = useUIStore.getState()
-      const withTeams = sessions.filter((s) => s.team_name)
-      if (withTeams.length > 0) {
-        const next = new Set(expandedSessions)
-        for (const s of withTeams) next.add(s.id)
-        useUIStore.setState({ expandedSessions: next })
-      }
-      return Promise.all([
-        agentsPromise,
-        agentGroupsPromise,
-        groupsPromise,
-        quickNotesPromise,
-        projectsPromise
-      ])
-    }).then(() => {
-      setLayoutReady(true)
+    void Promise.all([agentGroupsPromise, groupsPromise, quickNotesPromise, projectsPromise]).catch((error) => {
+      console.error('Could not load sidebar metadata:', error)
     })
 
     // Subscribe to file watcher for team/task updates
@@ -430,21 +307,30 @@ export function App() {
   return (
     <div className="app-shell">
       <Sidebar />
-      {layoutRestored ? <MainContent /> : <main className="main-content"><div className="terminal-placeholder" role="status">Restoring workspace…</div></main>}
+      {workspace.status === 'ready' ? <MainContent /> : (
+        <main className="main-content">
+          <div className="terminal-placeholder" role="status">
+            {workspace.status === 'failed' ? <>
+              Could not load your workspace.
+              <button className="terminal-restart-btn" onClick={workspace.retry}>Retry</button>
+            </> : 'Restoring workspace…'}
+          </div>
+        </main>
+      )}
       <InboxPanel />
       <ContextMenu />
       <ToastContainer />
-      <NewSessionDialog />
+      {activeDialog === 'new-session' && <NewSessionDialog />}
       <AddProjectDialog />
       <ImportSessionsDialog />
       <DeleteDialog />
       <LandDialog />
       <ArchiveDialog />
       <SettingsDialog />
-      {getFeatures().standaloneAgents && <AddAgentDialog />}
+      {getFeatures().standaloneAgents && activeDialog === 'add-agent' && <AddAgentDialog />}
       {getFeatures().standaloneAgents && <DeleteAgentDialog />}
       <QuickNotesOverlay />
-      {getFeatures().standaloneAgents && <EditMissionDialog />}
+      {getFeatures().standaloneAgents && activeDialog === 'edit-agent-mission' && <EditMissionDialog />}
       <MoveToGroupDialog />
       <FeedbackDialog />
       <BriefingPanel open={briefingOpen} onClose={closeBriefing} />

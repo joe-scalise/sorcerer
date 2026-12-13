@@ -270,7 +270,6 @@ export function PopoutTerminal({ sessionId, onExited }: { sessionId: string; onE
     })
     const unsubExit = getApi().terminal.onExit(sessionId, (exitCode: number) => {
       terminal.writeln(`\r\n\x1b[90m[Process exited with code ${exitCode}]\x1b[0m`)
-      getApi().popout.notifySessionUpdated(sessionId, 'idle', null)
       onExitedRef.current()
     })
 
@@ -379,7 +378,7 @@ function PopoutLeafContent({
   }
 
   if (activeItem.status === 'active') {
-    return <PopoutTerminal sessionId={activeItem.id} onExited={() => onExited(activeItem.id)} />
+    return <PopoutTerminal key={activeItem.pid ?? activeItem.id} sessionId={activeItem.id} onExited={() => onExited(activeItem.id)} />
   }
 
   if (session?.type === 'quick-terminal') {
@@ -517,8 +516,7 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
 
   useEffect(() => {
     void getApi().popout.syncPanels(params.windowId, getAllPanelIds(splitRoot))
-    void loadEntities(getHydrationPanelIds(splitRoot, params.panelId))
-  }, [loadEntities, params.panelId, params.windowId, splitRoot])
+  }, [params.windowId, splitRoot])
 
   useEffect(() => {
     const focusedLeaf = findLeaf(splitRoot, focusedPanelId)
@@ -536,7 +534,6 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
         if (!focusedLeaf || focusedLeaf.sessionId !== null) return current
         return assignLeafPanel(current, focusedLeaf.id, panelId)
       })
-      void loadEntities(getHydrationPanelIds(splitRoot, params.panelId))
     })
     const unsubUpdated = getApi().popout.onSessionUpdated((panelId, status, pid) => {
       setData((current) => ({
@@ -549,7 +546,7 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
       unsubAssign()
       unsubUpdated()
     }
-  }, [focusedPanelId, loadEntities, params.panelId, splitRoot])
+  }, [focusedPanelId])
 
   useEffect(() => {
     const title = buildTitleForPanel(getAllPanelIds(splitRoot)[0] || params.panelId, data)

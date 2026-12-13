@@ -4,6 +4,9 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PopoutTerminal } from '../../PopoutApp'
 import { TerminalView, disposeTerminal } from '../TerminalView'
+import { useSessionStore } from '../../stores/useSessionStore'
+import { useAgentStore } from '../../stores/useAgentStore'
+import type { Agent, Session } from '../../types'
 
 const mocks = vi.hoisted(() => ({
   instances: [] as any[],
@@ -11,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   unsubscribe: vi.fn(),
   scrollback: vi.fn(),
   settings: vi.fn(),
+  resume: vi.fn(),
   resize: vi.fn(),
   write: vi.fn()
 }))
@@ -32,6 +36,7 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = vi.fn() } }))
 vi.mock('../../api/client', () => ({ getApi: () => ({
   settings: { get: mocks.settings },
+  session: { resume: mocks.resume },
   popout: { getScrollback: mocks.scrollback, notifySessionUpdated: vi.fn() },
   terminal: {
     write: mocks.write,
@@ -62,8 +67,65 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   disposeTerminal('keyboard-test')
+  disposeTerminal('background')
+  useSessionStore.setState({ sessions: [] })
+  useAgentStore.setState({ agents: [] })
   host.remove()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+})
+
+it('releases a background terminal on exit while the current session stays interactive', async () => {
+  useSessionStore.setState({ sessions: [
+    { id: 'background', type: 'quick-terminal', status: 'active' },
+    { id: 'keyboard-test', status: 'active' }
+  ] as Session[] })
+  await act(async () => root.render(<TerminalView sessionId="background" />))
+  const finished = mocks.instances[0]
+  const backgroundExit = mocks.exit!
+  await act(async () => root.render(<TerminalView sessionId="keyboard-test" />))
+  expect(finished.dispose).not.toHaveBeenCalled()
+  act(() => backgroundExit(0))
+  expect(finished.dispose).toHaveBeenCalledOnce()
+  expect(mocks.unsubscribe).toHaveBeenCalledTimes(2)
+  expect(mocks.instances[1].dispose).not.toHaveBeenCalled()
+  expect(host.querySelector('.terminal-restart-overlay')).toBeNull()
+  expect(useSessionStore.getState().sessions.map((session) => session.status)).toEqual(['idle', 'active'])
+})
+
+it('disposes a background interactive agent without interrupting the visible terminal', async () => {
+  useAgentStore.setState({ agents: [{ id: 'background', status: 'active', pid: 8 }] as Agent[] })
+  await act(async () => root.render(<TerminalView sessionId="background" pid={8} />))
+  const agentExit = mocks.exit!
+  await act(async () => root.render(<TerminalView sessionId="keyboard-test" pid={4} />))
+  act(() => agentExit(0))
+  expect(mocks.instances[0].dispose).toHaveBeenCalledOnce()
+  expect(mocks.instances[1].dispose).not.toHaveBeenCalled()
+  expect(host.querySelector('.terminal-restart-overlay')).toBeNull()
+  expect(useAgentStore.getState().agents[0].status).toBe('idle')
+})
+
+it('keeps the live terminal on rejected resume and reattaches when the same session receives a new PID', async () => {
+  const session = { id: 'keyboard-test', name: 'Existing', pid: 4, status: 'active' } as Session
+  useSessionStore.setState({ sessions: [session] })
+  function ActivePanel() {
+    const selected = useSessionStore(state => state.sessions[0])
+    return <TerminalView sessionId={selected.id} pid={selected.pid} />
+  }
+  await act(async () => root.render(<ActivePanel />))
+  const original = mocks.instances[0]
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  mocks.resume.mockRejectedValueOnce(new Error('Conversation is unavailable'))
+  await act(async () => useSessionStore.getState().resumeSession(session.id))
+  expect(original.dispose).not.toHaveBeenCalled()
+  expect(mocks.unsubscribe).not.toHaveBeenCalled()
+
+  mocks.resume.mockResolvedValueOnce({ ...session, pid: 9 })
+  await act(async () => useSessionStore.getState().resumeSession(session.id))
+  expect(original.dispose).toHaveBeenCalledOnce()
+  expect(mocks.unsubscribe).toHaveBeenCalledTimes(2)
+  expect(mocks.instances).toHaveLength(2)
+  expect(mocks.instances[1].open).toHaveBeenCalledOnce()
 })
 
 it.each(['main', 'popout'] as const)('preserves Codex question keys in the %s terminal', async (surface) => {

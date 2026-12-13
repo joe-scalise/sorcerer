@@ -2,7 +2,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { randomUUID } from 'crypto'
-import { spawnSync } from 'child_process'
+import { probeProviderBinary } from './provider-probe'
 import { parseDocument } from 'yaml'
 import type { ProviderRunner } from './provider-runners'
 import type { ProviderExternalSession, ProviderSessionBackend } from './provider-session-backend'
@@ -21,12 +21,12 @@ export class CopilotSessionBackend implements ProviderSessionBackend {
   label = 'Copilot Session'
   constructor(
     private home = () => process.env.COPILOT_HOME || path.join(os.homedir(), '.copilot'),
-    private freshFlag = () => '--session-id'
+    private freshFlag: () => string | Promise<string> = () => '--session-id'
   ) {}
 
-  fresh() {
+  async fresh() {
     const id = randomUUID()
-    return { id, args: [`${this.freshFlag()}=${id}`] }
+    return { id, args: [`${await this.freshFlag()}=${id}`] }
   }
 
   resume(id: string | null | undefined, cwd: string) {
@@ -105,17 +105,12 @@ export class CopilotRunner implements ProviderRunner {
   observeHelp(help: string): void {
     this.freshFlag = /--session-id\b/.test(help) ? '--session-id' : '--resume'
   }
-  private getFreshFlag(): string {
+  private async getFreshFlag(): Promise<string> {
     if (!this.freshFlag) {
-      const binary = this.resolveBinary()
-      const result = spawnSync(binary, this.probeArgs(), {
-        encoding: 'utf8', timeout: 10000, windowsHide: true,
-        env: { ...process.env, ...this.getEnv('provider-probe') }
-      })
-      if (result.error || result.status !== 0) throw new Error('Could not inspect Copilot CLI. Check the installation and refresh providers in Settings.')
-      this.observeHelp(`${result.stdout || ''}\n${result.stderr || ''}`)
+      await probeProviderBinary(this.resolveBinary(), this)
+      if (!this.freshFlag) throw new Error('Could not inspect Copilot CLI. Check the installation and refresh providers in Settings.')
     }
-    return this.freshFlag!
+    return this.freshFlag
   }
   resolveBinary(): string {
     const home = os.homedir()

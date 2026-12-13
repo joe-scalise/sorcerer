@@ -2,16 +2,18 @@ import fs from 'fs'
 import path from 'path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
+const resolveModel = vi.hoisted(() => vi.fn((_db: unknown, _provider: string, model?: string): string | Promise<string> => model || ''))
 const home = vi.hoisted(() => ({ path: '' }))
 vi.mock('os', () => ({ default: { homedir: () => home.path, platform: () => process.platform } }))
 vi.mock('electron', () => ({}))
-vi.mock('child_process', () => ({ spawnSync: () => ({ status: 0, stdout: 'Usage: copilot --session-id <id> --model <model>' }) }))
+vi.mock('child_process', () => ({ execFile: (_command: string, _args: string[], _options: unknown, cb: Function) => { cb(null, 'Usage: copilot --session-id <id> --model <model>', ''); return { stdin: null } } }))
 vi.mock('../../services/provider-registry', () => ({
-  resolveLaunchModel: (_db: unknown, _provider: string, model?: string) => model || '',
+  resolveLaunchModel: resolveModel,
   getDefaultProviderId: () => 'copilot'
 }))
 import { createSession, restartSession, resumeSession, getSessionResumeHealth, scanImportableSessions, importExternalSessions, getSessionDiagnostics, startAgent, resumeAgent, restartAgent } from '../../ipc/shared-handlers'
 import type { HandlerServices } from '../../ipc/shared-handlers'
+import { checkResumeFailed } from '../../ipc/shared-handlers'
 import { AgentOrchestrator } from '../../services/agent-orchestrator'
 
 let sessions: any[]
@@ -38,7 +40,7 @@ beforeEach(() => {
     getAgent: () => agent,
     updateAgent: (_id: string, updates: any) => Object.assign(agent, updates)
   }
-  pty = { spawn: vi.fn(), getPid: () => 123, isRunning: () => false, kill: vi.fn(), scrollback: { getScrollback: () => '' } }
+  pty = { spawn: vi.fn(), getPid: () => 123, isRunning: () => false, kill: vi.fn(), killSessionAndWait: vi.fn(), scrollback: { getScrollback: () => '' } }
   services = { db, pty, worktree: {}, fileWatcher: {} } as HandlerServices
 })
 afterEach(() => {
@@ -51,6 +53,16 @@ function save(id: string, folder = cwd) {
   fs.writeFileSync(path.join(root, 'events.jsonl'), JSON.stringify({ type: 'session.start', data: { sessionId: id, context: { cwd: folder } } }))
   fs.writeFileSync(path.join(root, 'workspace.yaml'), 'summary: Imported conversation\n')
 }
+
+it('consumes resume tracking on a requested stop and still reports unexpected early exits', async () => {
+  const session = { id: 'stopped', project_id: 'project', provider: 'claude', worktree_path: cwd, status: 'idle' }
+  sessions.push(session)
+  await resumeSession(services, session.id)
+  expect(checkResumeFailed(session.id, 'No conversation found', true)).toBeNull()
+  expect(checkResumeFailed(session.id, '', false)).toBeNull()
+  await resumeSession(services, session.id)
+  expect(checkResumeFailed(session.id, '', false)).toBe('Session exited immediately after resume')
+})
 
 it('creates pinned sessions, blocks missing history, resumes exact identity, and gives restarts a new conversation', async () => {
   const session = await createSession(services, 'project', 'Work', true, false, false, 'copilot')
@@ -84,19 +96,19 @@ it('imports external conversations with validated identities and does not offer 
   expect(pty.spawn.mock.calls.at(-1)[2].args).toContain(`--resume=${id}`)
 })
 
-it('isolates experimental Agent histories and resumes missions with their own conversation', () => {
-  startAgent(services, agent.id)
+it('isolates experimental Agent histories and resumes missions with their own conversation', async () => {
+  await startAgent(services, agent.id)
   const id = agent.provider_session_id
   expect(pty.spawn.mock.calls.at(-1)[2].args).toEqual(expect.arrayContaining(['-p', 'Check status', '--allow-all', `--session-id=${id}`]))
-  expect(() => resumeAgent(services, agent.id)).toThrow('missing')
+  await expect(resumeAgent(services, agent.id)).rejects.toThrow('missing')
   save(id, path.join(home.path, '.sorcerer/agents', agent.id))
-  resumeAgent(services, agent.id)
+  await resumeAgent(services, agent.id)
   expect(pty.spawn.mock.calls.at(-1)[2].args).toContain(`--resume=${id}`)
-  restartAgent(services, agent.id)
+  await restartAgent(services, agent.id)
   expect(agent.provider_session_id).not.toBe(id)
 })
 
-it('resumes each scheduled mission with its pinned conversation rather than global history', () => {
+it('resumes each scheduled mission with its pinned conversation rather than global history', async () => {
   vi.useFakeTimers()
   db.listAgents = () => [agent]
   db.getLatestAgentRun = () => ({})
@@ -106,15 +118,65 @@ it('resumes each scheduled mission with its pinned conversation rather than glob
   const orchestrator = new AgentOrchestrator(db, pty, null)
   try {
     orchestrator.start()
-    orchestrator.runNow(agent.id)
+    await orchestrator.runNow(agent.id)
     const id = agent.provider_session_id
     save(id, path.join(home.path, '.sorcerer/agents', agent.id))
     pty.onExit.mock.calls[0][0](agent.id, 0)
-    orchestrator.runNow(agent.id)
+    await orchestrator.runNow(agent.id)
     expect(pty.spawn.mock.calls.at(-1)[2].args).toEqual(expect.arrayContaining(['-p', 'Check status', `--resume=${id}`]))
     expect(pty.spawn.mock.calls.at(-1)[2].args).not.toContain('--continue')
   } finally {
     orchestrator.stop()
     vi.useRealTimers()
   }
+})
+
+it('does not launch an agent removed or already running while discovering its model', async () => {
+  for (const change of ['removed', 'running', 'shutdown']) {
+    let finish!: (model: string) => void
+    const discovering = new Promise<void>(started => {
+      resolveModel.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; started() }))
+    })
+    db.getAgent = () => agent
+    pty.isRunning = () => false
+    const start = startAgent(services, agent.id)
+    await discovering
+    if (change === 'removed') db.getAgent = () => undefined
+    if (change === 'running') pty.isRunning = () => true
+    if (change === 'shutdown') pty.launchesBlocked = true
+    finish('')
+    await expect(start).rejects.toThrow()
+  }
+  expect(pty.spawn).not.toHaveBeenCalled()
+  expect(agent.provider_session_id).toBeUndefined()
+})
+
+it('accepts only one launch while an agent restart is preparing', async () => {
+  let finish!: (model: string) => void
+  resolveModel.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const first = startAgent(services, agent.id)
+  await expect(restartAgent(services, agent.id)).rejects.toThrow('already starting')
+  finish('')
+  await first
+  expect(pty.spawn).toHaveBeenCalledOnce()
+})
+
+it('keeps the previous conversation when a replacement terminal cannot spawn', async () => {
+  const session = await createSession(services, 'project', 'Work', true, false, false, 'copilot')
+  const previousId = session.provider_session_id
+  pty.spawn.mockImplementationOnce(() => { throw new Error('PTY unavailable') })
+  await expect(restartSession(services, session.id)).rejects.toThrow('PTY unavailable')
+  expect(session.provider_session_id).toBe(previousId)
+  save(previousId)
+  await resumeSession(services, session.id)
+  expect(pty.spawn.mock.calls.at(-1)[2].args).toContain(`--resume=${previousId}`)
+})
+
+it('stops a new terminal when its running state cannot be saved', async () => {
+  const session = await createSession(services, 'project', 'Work', true, false, false, 'copilot')
+  db.updateSession = () => { throw new Error('Disk full') }
+  pty.killSessionAndWait.mockClear()
+  await expect(restartSession(services, session.id)).rejects.toThrow('Disk full')
+  expect(pty.killSessionAndWait.mock.calls).toEqual([[session.id], [session.id]])
+  expect(pty.spawn).toHaveBeenCalledTimes(2)
 })

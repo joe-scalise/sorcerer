@@ -58,7 +58,7 @@ describe('standalone Agents capability', () => {
     expect(loadQuickNote(restarted, 'agent', 'agent')).toEqual({ content: 'Retained note' })
   })
 
-  it('rejects all Agent mutation and execution paths before touching data or processes', () => {
+  it('rejects all Agent mutation and execution paths before touching data or processes', async () => {
     // Only getSetting is present: any database, filesystem, or PTY work before
     // the guard would fail with a different error.
     const services = { db: { getSetting: () => undefined }, pty: {} } as unknown as HandlerServices
@@ -71,6 +71,6 @@ describe('standalone Agents capability', () => {
       () => saveQuickNote(services, 'n', 'a', 'agent', 'Keep'),
       () => deleteQuickNote(services, 'a', 'agent')
     ]
-    for (const action of actions) expect(action).toThrow('Agents are disabled')
+    for (const action of actions) await expect(Promise.resolve().then(() => action())).rejects.toThrow('Agents are disabled')
   })
 })

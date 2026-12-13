@@ -4,8 +4,9 @@ import path from 'path'
 import fs from 'fs'
 import os from 'os'
 import { simpleGit } from 'simple-git'
-import initSqlJs from 'sql.js'
-import { prepareCodexRootThreads } from '../services/codex-thread-state'
+import { extractCodexThreadIdFromOutput } from '../services/codex-live-identity'
+import { getCodexRootThreadCwd, openReadableCodexStateDb, prepareCodexRootThreads, readCodexRootIdentities, type CodexThreadIdentity } from '../services/codex-thread-state'
+import { persistTerminalLaunch } from '../services/terminal-launch'
 import { PTYService } from '../services/pty-service'
 import { DatabaseService } from '../services/database-service'
 import { WorktreeService } from '../services/worktree-service'
@@ -23,9 +24,6 @@ export interface HandlerServices {
   worktree: WorktreeService
   fileWatcher: FileWatcherService
 }
-
-let sqlJsPromise: Promise<any> | null = null
-let lastCodexStateFailureSignature: string | null = null
 
 function workspaceContainsRuntime(worktreePath: string): boolean {
   const workspace = path.resolve(worktreePath)
@@ -290,7 +288,7 @@ function conversationFileExists(cwd: string, claudeSessionId: string): boolean {
 }
 
 function claudeSessionExists(cwd: string, claudeSessionId: string): boolean {
-  return runtimeSessionExists(cwd, claudeSessionId) || conversationFileExists(cwd, claudeSessionId)
+  return conversationFileExists(cwd, claudeSessionId) || runtimeSessionExists(cwd, claudeSessionId)
 }
 
 /**
@@ -493,12 +491,11 @@ export async function getSessionResumeHealth(
   }
 
   if (provider === 'claude') {
-    const allowCwdRecovery = canRecoverSessionByCwd(db, session)
     const claudeSessionId = session.claude_session_id as string | undefined
     if (claudeSessionId && claudeSessionExists(cwd, claudeSessionId)) {
       return { canResume: true, level: 'ok', reason: null, guidance: [] }
     }
-    if (!allowCwdRecovery) {
+    if (!canRecoverSessionByCwd(db, session)) {
       return {
         canResume: false,
         level: 'warning',
@@ -517,7 +514,9 @@ export async function getSessionResumeHealth(
     const resolvedThread = await resolveCodexThreadForSession({ db, pty }, sessionId)
     if (resolvedThread.id) {
       const current = db.getSession(sessionId)
-      if (current && !current.provider_session_id && current.resume_status === 'launching' && resolvedThread.source) {
+      if (current && !current.provider_session_id && !session.provider_session_id &&
+          current.resume_status === 'launching' && session.resume_status === 'launching' &&
+          current.pid === session.pid && current.started_at === session.started_at && resolvedThread.source) {
         persistCodexSessionIdentity(db, sessionId, resolvedThread.id, resolvedThread.source)
       }
       return { canResume: true, level: 'ok', reason: null, guidance: [] }
@@ -795,70 +794,6 @@ export async function resolveCodexExitThreadIdentity(
   }
 }
 
-function getCodexStateDbPaths(): string[] {
-  const codexDir = path.join(os.homedir(), '.codex')
-  if (!fs.existsSync(codexDir)) return []
-
-  try {
-    const entries = fs.readdirSync(codexDir)
-      .filter((entry) => /^state.*\.sqlite$/i.test(entry))
-      .map((entry) => ({
-        name: entry,
-        mtime: fs.statSync(path.join(codexDir, entry)).mtimeMs
-      }))
-      .sort((a, b) => b.mtime - a.mtime)
-    return entries.map((entry) => path.join(codexDir, entry.name))
-  } catch {
-    return []
-  }
-}
-
-async function openReadableCodexStateDb(): Promise<{ stateDb: any; stateDbPath: string } | null> {
-  const stateDbPaths = getCodexStateDbPaths()
-  if (stateDbPaths.length === 0) return null
-
-  const SQL = await getSqlJs()
-  const failures: string[] = []
-
-  for (const stateDbPath of stateDbPaths) {
-    if (!fs.existsSync(stateDbPath)) continue
-    try {
-      const stateDb = new SQL.Database(fs.readFileSync(stateDbPath))
-      stateDb.exec('SELECT 1')
-      lastCodexStateFailureSignature = null
-      return { stateDb, stateDbPath }
-    } catch (error) {
-      const message = error instanceof Error
-        ? error.message
-        : typeof error === 'object' && error !== null && 'message' in error
-          ? String((error as { message?: unknown }).message || '')
-          : String(error)
-      failures.push(`${stateDbPath} (${message || 'unknown error'})`)
-    }
-  }
-
-  if (failures.length > 0) {
-    const signature = failures.join(' | ')
-    if (signature !== lastCodexStateFailureSignature) {
-      lastCodexStateFailureSignature = signature
-      console.warn(`[codex-state] No readable Codex state DB found: ${signature}`)
-    }
-  }
-
-  return null
-}
-
-async function getSqlJs(): Promise<any> {
-  if (!sqlJsPromise) {
-    const sqlJsDir = path.dirname(require.resolve('sql.js'))
-    const wasmPath = path.join(sqlJsDir, 'sql-wasm.wasm')
-    sqlJsPromise = initSqlJs({
-      locateFile: () => wasmPath
-    })
-  }
-  return sqlJsPromise
-}
-
 function parseCodexSubAgentSource(source: string | null | undefined): {
   parentThreadId: string | null
   depth: number
@@ -932,9 +867,8 @@ export async function listProviderSubAgents(
   const providerSessionId = session.provider_session_id as string | null | undefined
   if (!providerSessionId) return []
 
-  const stateDbHandle = await openReadableCodexStateDb()
-  if (!stateDbHandle) return []
-  const { stateDb } = stateDbHandle
+  const stateDb = await openReadableCodexStateDb()
+  if (!stateDb) return []
 
   try {
     const stmt = stateDb.prepare(`
@@ -956,10 +890,9 @@ export async function listProviderSubAgents(
       LIMIT 50
     `)
 
-    stmt.bind([providerSessionId])
     const results: ProviderSubAgent[] = []
-    while (stmt.step()) {
-      const parsed = resolveCodexSubAgentRow(stmt.getAsObject() as {
+    for (const row of stmt.all(providerSessionId)) {
+      const parsed = resolveCodexSubAgentRow(row as {
         id?: string
         title?: string
         edge_status?: string | null
@@ -972,7 +905,6 @@ export async function listProviderSubAgents(
       })
       if (parsed) results.push(parsed)
     }
-    stmt.free()
     return results
   } catch {
     return []
@@ -981,58 +913,18 @@ export async function listProviderSubAgents(
   }
 }
 
-export function extractCodexThreadIdFromOutput(output: string): string | null {
-  const cleaned = output.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '').replace(/\r/g, '')
-  // Match common thread ID patterns: 'codex resume <uuid>', 'thread_id: <uuid>', 'thread_id=<uuid>', or standalone UUIDs in status lines
-  const uuidPattern = '[0-9a-fA-F-]{36}'
-  const patterns = [
-    new RegExp(`\\bcodex resume(?:\\s+--)?\\s+(${uuidPattern})\\b`, 'g'),
-    new RegExp(`\\bthread_id[:=]\\s*(${uuidPattern})\\b`, 'g'),
-    new RegExp(`\\bThread ID:\\s*(${uuidPattern})\\b`, 'g'),
-    new RegExp(`\\bSession ID:\\s*(${uuidPattern})\\b`, 'g')
-  ]
-
-  let lastMatch: string | null = null
-  for (const pattern of patterns) {
-    const matches = [...cleaned.matchAll(pattern)]
-    if (matches.length > 0) {
-      const match = matches[matches.length - 1]?.[1]
-      if (match) lastMatch = match
-    }
-  }
-
-  return lastMatch
-}
-
 async function listCodexThreadsForCwd(
   cwd: string
 ): Promise<Array<{ id: string; created_at: number; updated_at: number }>> {
-  const stateDbHandle = await openReadableCodexStateDb()
-  if (!stateDbHandle) return []
-  const { stateDb } = stateDbHandle
+  const stateDb = await openReadableCodexStateDb()
+  if (!stateDb) return []
   const wantedCwd = normalizeComparablePath(cwd)
 
   try {
-    const stmt = prepareCodexRootThreads(stateDb)
-
-    const matches: Array<{ id: string; created_at: number; updated_at: number }> = []
-    while (stmt.step()) {
-      const row = stmt.getAsObject() as {
-        id?: string
-        cwd?: string
-        created_at?: number
-        updated_at?: number
-      }
-      if (!row.id || !row.cwd) continue
-      if (normalizeComparablePath(String(row.cwd)) !== wantedCwd) continue
-      matches.push({
-        id: String(row.id),
-        created_at: Number(row.created_at || 0),
-        updated_at: Number(row.updated_at || 0)
-      })
+    const matches: CodexThreadIdentity[] = []
+    for (const row of readCodexRootIdentities(stateDb)) {
+      if (row.id && row.cwd && normalizeComparablePath(row.cwd) === wantedCwd) matches.push(row)
     }
-    stmt.free()
-
     return matches
   } catch {
     return []
@@ -1058,8 +950,14 @@ export async function findStrictCodexThreadIdForCwd(
 }
 
 export async function codexThreadBelongsToCwd(threadId: string, cwd: string): Promise<boolean> {
-  const matches = await listCodexThreadsForCwd(cwd)
-  return matches.some((match) => match.id === threadId)
+  const stateDb = await openReadableCodexStateDb()
+  if (!stateDb) return false
+  try {
+    const threadCwd = getCodexRootThreadCwd(stateDb, threadId)
+    return !!threadCwd && normalizeComparablePath(threadCwd) === normalizeComparablePath(cwd)
+  } finally {
+    stateDb.close()
+  }
 }
 
 export async function resolveCodexThreadForSession(
@@ -1106,13 +1004,44 @@ export async function reconcileCodexSessions(
     session?.status !== 'deleted'
   )
 
-  let updated = 0
+  if (!sessions.length) return { checked: 0, updated: 0 }
+  const sessionsPerCwd = new Map<string, number>()
   for (const session of sessions) {
+    if (session.status === 'archived' || !session.worktree_path) continue
+    const cwd = normalizeComparablePath(session.worktree_path)
+    sessionsPerCwd.set(cwd, (sessionsPerCwd.get(cwd) || 0) + 1)
+  }
+  const stateDb = await openReadableCodexStateDb()
+  if (!stateDb) return { checked: 0, updated: 0 }
+  const threadsByCwd = new Map<string, CodexThreadIdentity[]>()
+  const cwdByThreadId = new Map<string, string>()
+  try {
+    for (const thread of readCodexRootIdentities(stateDb)) {
+      if (!thread.id || !thread.cwd) continue
+      const cwd = normalizeComparablePath(thread.cwd)
+      cwdByThreadId.set(thread.id, cwd)
+      const group = threadsByCwd.get(cwd)
+      if (group) group.push(thread)
+      else threadsByCwd.set(cwd, [thread])
+      if (cwdByThreadId.size % 512 === 0) await new Promise<void>(resolve => setImmediate(resolve))
+    }
+  } finally {
+    stateDb.close()
+  }
+
+  let updated = 0
+  for (const original of sessions) {
+    // Let pending window events and terminal input run between session updates.
+    await new Promise<void>(resolve => setImmediate(resolve))
+    const session = db.getSession(original.id)
+    if (!session || session.status === 'deleted' || session.provider_session_id !== original.provider_session_id ||
+        session.started_at !== original.started_at || session.resume_status !== original.resume_status) continue
     const cwd = resolveSessionWorkingDirectory(db, session, { allowProjectFallback: true })
     if (!cwd) continue
 
     const storedThreadId = session.provider_session_id as string | undefined
-    if (storedThreadId && await codexThreadBelongsToCwd(storedThreadId, cwd)) {
+    const normalizedCwd = normalizeComparablePath(cwd)
+    if (storedThreadId && cwdByThreadId.get(storedThreadId) === normalizedCwd) {
       if ((session.resume_status as string | undefined) !== 'ready') {
         markSessionResumeState(db, session.id, 'ready', null)
       }
@@ -1120,8 +1049,8 @@ export async function reconcileCodexSessions(
     }
 
     if (!storedThreadId && !session.provider_session_captured_at) {
-      const strictRecoveredThreadId = await findStrictCodexThreadIdForCwd(
-        cwd,
+      const strictRecoveredThreadId = selectStrictCodexThreadForAnchor(
+        threadsByCwd.get(normalizedCwd) || [],
         getCodexRecoveryAnchor(session)
       )
       if (strictRecoveredThreadId) {
@@ -1136,16 +1065,16 @@ export async function reconcileCodexSessions(
       }
     }
 
-    markSessionResumeState(
-      db,
-      session.id,
-      'degraded',
-      storedThreadId
-        ? 'Stored Codex thread identity is no longer valid for this working directory.'
-        : canRecoverSessionByCwd(db, session)
-          ? 'Codex thread identity is missing for this session.'
-          : 'Codex thread identity is missing and this session shares a working directory with other sessions.'
-    )
+    const cwdSessionCount = session.worktree_path ? sessionsPerCwd.get(normalizeComparablePath(session.worktree_path)) || 0 : 0
+    const canRecover = !!session.worktree_path && cwdSessionCount <= (session.status === 'archived' ? 0 : 1)
+    const reason = storedThreadId
+      ? 'Stored Codex thread identity is no longer valid for this working directory.'
+      : canRecover
+        ? 'Codex thread identity is missing for this session.'
+        : 'Codex thread identity is missing and this session shares a working directory with other sessions.'
+    if (session.resume_status !== 'degraded' || session.resume_reason !== reason) {
+      markSessionResumeState(db, session.id, 'degraded', reason)
+    }
   }
 
   return { checked: sessions.length, updated }
@@ -1260,14 +1189,11 @@ export async function scanImportableSessions(
     }
   }
 
-  const stateDbHandle = await openReadableCodexStateDb()
-  if (stateDbHandle) {
-    const { stateDb } = stateDbHandle
+  const stateDb = await openReadableCodexStateDb()
+  if (stateDb) {
     try {
-      const stmt = prepareCodexRootThreads(stateDb)
-
-      while (stmt.step()) {
-        const row = stmt.getAsObject() as {
+      for (const record of prepareCodexRootThreads(stateDb).all()) {
+        const row = record as {
           id?: string
           cwd?: string
           title?: string
@@ -1299,7 +1225,6 @@ export async function scanImportableSessions(
           willCreateProject: !project
         })
       }
-      stmt.free()
     } finally {
       stateDb.close()
     }
@@ -1427,10 +1352,10 @@ function trackResume(sessionId: string): void {
  * Check whether an exiting session was a failed resume.
  * Returns the failure reason if detected, or null.
  */
-export function checkResumeFailed(sessionId: string, scrollback: string): string | null {
+export function checkResumeFailed(sessionId: string, scrollback: string, stopRequested: boolean): string | null {
   const resumeTime = resumeTimestamps.get(sessionId)
   resumeTimestamps.delete(sessionId)
-  if (!resumeTime) return null
+  if (!resumeTime || stopRequested) return null
 
   const elapsed = Date.now() - resumeTime
   if (elapsed > EARLY_EXIT_THRESHOLD) return null
@@ -1627,8 +1552,8 @@ export async function createSession(
   provider?: string,
   model: string = ''
 ): Promise<any> {
-  const resolvedProvider = provider || getDefaultProviderId(db)
-  const resolvedModel = resolveLaunchModel(db, resolvedProvider, model, { refresh: resolvedProvider === 'codex' })
+  const resolvedProvider = provider || await getDefaultProviderId(db)
+  const resolvedModel = await resolveLaunchModel(db, resolvedProvider, model)
   console.log('[session:create] Starting:', { projectId, sessionName, useMainRepo, remoteControl })
   const project = db.getProject(projectId)
   if (!project) throw new Error('Project not found')
@@ -1674,7 +1599,8 @@ export async function createSession(
   const startedAt = Math.floor(Date.now() / 1000)
   const initialResumeState = getInitialResumeState(resolvedProvider)
   const runner = getProviderRunner(resolvedProvider)
-  const sessionPlan = runner.sessionBackend?.fresh()
+  const sessionPlan = await runner.sessionBackend?.fresh()
+  if (pty.launchesBlocked || !db.getProject(projectId)) throw new Error('The project is no longer available to start a session.')
   const session = db.addSession({
     id,
     project_id: projectId,
@@ -1717,9 +1643,7 @@ export async function createSession(
   })
   const pid = pty.getPid(id)
   console.log(`[session:create] ${resolvedProvider} spawned, pid:`, pid)
-  if (pid) {
-    db.updateSession(id, { pid })
-  }
+  if (pid) await persistTerminalLaunch(pty, id, () => db.updateSession(id, { pid }))
 
   // Enable Remote Control if requested (only if provider supports it via /remote-control)
   if (remoteControl && provider === 'claude') {
@@ -1808,11 +1732,16 @@ export function killSession(
   db.updateSession(sessionId, { status: 'idle', pid: null })
 }
 
-export async function archiveSession(
+export function archiveSession(services: HandlerServices, sessionId: string): Promise<void> {
+  return runTerminalAction(services, sessionId, archiveStoppedSession)
+}
+
+async function archiveStoppedSession(
   { db, pty, worktree }: HandlerServices,
   sessionId: string
 ): Promise<void> {
-  pty.kill(sessionId)
+  // Exit handlers persist idle status and the final output before archiving.
+  await pty.killSessionAndWait(sessionId)
 
   const session = db.getSession(sessionId)
 
@@ -1911,7 +1840,38 @@ export async function deleteSession(
   }
 }
 
-export async function restartSession(
+const pendingTerminalActions = new WeakMap<PTYService, Set<string>>()
+
+function runTerminalAction<T>(
+  services: HandlerServices,
+  id: string,
+  action: (services: HandlerServices, id: string) => Promise<T>
+): Promise<T> {
+  let pending = pendingTerminalActions.get(services.pty)
+  if (!pending) {
+    pending = new Set()
+    pendingTerminalActions.set(services.pty, pending)
+  }
+  if (pending.has(id)) return Promise.reject(new Error('This terminal is already starting or being archived.'))
+  if (services.pty.launchesBlocked) return Promise.reject(new Error('Sorcerer is preparing to restart.'))
+  pending.add(id)
+  return action(services, id).finally(() => pending.delete(id))
+}
+
+// Provider discovery and conversation lookup can yield while another window
+// deletes, archives, or launches the same terminal, or an update begins.
+function assertLaunchTarget(db: DatabaseService, pty: PTYService, kind: 'session' | 'agent', id: string): void {
+  if (pty.launchesBlocked) throw new Error('Sorcerer is preparing to restart.')
+  if (pty.isRunning(id)) throw new Error('This terminal has already started.')
+  const row = kind === 'session' ? db.getSession(id) : db.getAgent(id)
+  if (!row || row.status === 'archived' || row.status === 'deleted') throw new Error('This terminal is no longer available.')
+}
+
+export function restartSession(services: HandlerServices, sessionId: string): Promise<any> {
+  return runTerminalAction(services, sessionId, restartSessionProcess)
+}
+
+async function restartSessionProcess(
   { db, pty }: HandlerServices,
   sessionId: string
 ): Promise<any> {
@@ -1919,9 +1879,7 @@ export async function restartSession(
   if (!session) throw new Error('Session not found')
 
   // Kill existing process if running
-  if (pty.isRunning(sessionId)) {
-    pty.kill(sessionId)
-  }
+  await pty.killSessionAndWait(sessionId)
 
   // Check if worktree directory still exists
   const cwd = resolveSessionWorkingDirectory(db, session, { allowProjectFallback: true })
@@ -1929,12 +1887,15 @@ export async function restartSession(
     throw new Error('The session working directory is no longer available.')
   }
 
+  const updates: Parameters<DatabaseService['updateSession']>[1] = {}
   if (session.type === 'quick-terminal') {
+    assertLaunchTarget(db, pty, 'session', sessionId)
     // Quick terminal: spawn plain shell
     pty.spawn(sessionId, cwd)
   } else {
     const provider = (session.provider as string) || 'claude'
-    const resolvedModel = resolveLaunchModel(db, provider, session.model as string, { refresh: provider === 'codex' })
+    const resolvedModel = await resolveLaunchModel(db, provider, session.model as string)
+    assertLaunchTarget(db, pty, 'session', sessionId)
     const runner = getProviderRunner(provider)
     ensureProviderTrust(provider, cwd)
 
@@ -1944,19 +1905,20 @@ export async function restartSession(
     })
 
     if (runner.sessionBackend) {
-      const plan = runner.sessionBackend.fresh()
+      const plan = await runner.sessionBackend.fresh()
+      assertLaunchTarget(db, pty, 'session', sessionId)
       args.push(...plan.args)
-      db.updateSession(sessionId, {
+      Object.assign(updates, {
         provider_session_id: plan.id, provider_session_source: 'allocated',
         provider_session_captured_at: null, provider_session_validated_at: null,
         resume_status: 'ready', resume_reason: null
       })
     } else if (provider === 'claude') {
       const newClaudeSessionId = uuidv4()
-      db.updateSession(sessionId, { claude_session_id: newClaudeSessionId })
+      updates.claude_session_id = newClaudeSessionId
       args.push('--session-id', newClaudeSessionId)
     } else if (provider === 'codex') {
-      db.updateSession(sessionId, {
+      Object.assign(updates, {
         provider_session_id: null,
         provider_session_captured_at: null,
         provider_session_validated_at: null,
@@ -1965,12 +1927,13 @@ export async function restartSession(
         resume_reason: 'Waiting for Codex thread capture.'
       })
     } else if (provider === 'gemini') {
-      markSessionResumeState(db, sessionId, 'unsupported', 'Gemini CLI sessions are restart-only in Sorcerer right now.')
+      updates.resume_status = 'unsupported'
+      updates.resume_reason = 'Gemini CLI sessions are restart-only in Sorcerer right now.'
     } else if (provider === 'opencode') {
-      markSessionResumeState(db, sessionId, 'unsupported', 'OpenCode sessions are restart-only in Sorcerer right now.')
+      updates.resume_status = 'unsupported'
+      updates.resume_reason = 'OpenCode sessions are restart-only in Sorcerer right now.'
     }
 
-    const updates: Record<string, unknown> = {}
     if (resolvedModel !== (session.model as string)) {
       updates.model = resolvedModel
     }
@@ -1979,9 +1942,6 @@ export async function restartSession(
       args,
       env: runner.getEnv(sessionId)
     })
-    if (Object.keys(updates).length > 0) {
-      db.updateSession(sessionId, updates)
-    }
 
     // Re-enable Remote Control if previously set
     if (session.remote_control && provider === 'claude') {
@@ -1989,33 +1949,39 @@ export async function restartSession(
     }
   }
   const pid = pty.getPid(sessionId)
-  db.updateSession(sessionId, {
+  await persistTerminalLaunch(pty, sessionId, () => db.updateSession(sessionId, {
+    ...updates,
     status: 'active',
     pid: pid ?? null,
     started_at: Math.floor(Date.now() / 1000),
     last_output_tail: null,
     last_exit_code: null,
     last_exited_at: null
-  })
+  }))
 
   return db.getSession(sessionId)
 }
 
-export async function resumeSession(
+export function resumeSession(services: HandlerServices, sessionId: string): Promise<any> {
+  return runTerminalAction(services, sessionId, resumeSessionProcess)
+}
+
+async function resumeSessionProcess(
   { db, pty }: HandlerServices,
   sessionId: string
 ): Promise<any> {
   const session = db.getSession(sessionId)
   if (!session) throw new Error('Session not found')
+  const previousPid = pty.getPid(sessionId)
   const resumeHealth = await getSessionResumeHealth({ db, pty }, sessionId)
+  if (pty.getPid(sessionId) !== previousPid) throw new Error('The terminal changed while checking its conversation.')
+  if (pty.launchesBlocked) throw new Error('Sorcerer is preparing to restart.')
   if (!resumeHealth.canResume) {
     throw new Error(`${resumeHealth.reason} ${resumeHealth.guidance.join(' ')}`.trim())
   }
 
   // Kill existing process if running
-  if (pty.isRunning(sessionId)) {
-    pty.kill(sessionId)
-  }
+  await pty.killSessionAndWait(sessionId)
 
   // Check if worktree directory still exists
   const cwd = resolveSessionWorkingDirectory(db, session, { allowProjectFallback: true })
@@ -2023,13 +1989,16 @@ export async function resumeSession(
     throw new Error('The session working directory is no longer available.')
   }
 
+  let launchModel: string | undefined
   if (session.type === 'quick-terminal') {
+    assertLaunchTarget(db, pty, 'session', sessionId)
     // Quick terminal: just restart the shell
     console.log(`[session:resume] ${sessionId}: quick-terminal restart in ${cwd}`)
     pty.spawn(sessionId, cwd)
   } else {
     const provider = (session.provider as string) || 'claude'
-    const resolvedModel = resolveLaunchModel(db, provider, session.model as string, { refresh: provider === 'codex' })
+    const resolvedModel = await resolveLaunchModel(db, provider, session.model as string)
+    assertLaunchTarget(db, pty, 'session', sessionId)
     const runner = getProviderRunner(provider)
     ensureProviderTrust(provider, cwd)
 
@@ -2100,6 +2069,7 @@ export async function resumeSession(
       trackResume(sessionId)
     } else if (provider === 'codex') {
       const resolvedThread = await resolveCodexThreadForSession({ db, pty }, sessionId)
+      assertLaunchTarget(db, pty, 'session', sessionId)
       const providerSessionId = resolvedThread.id || undefined
       const selectionSource = resolvedThread.source
       const ambiguousCwd = !canRecoverSessionByCwd(db, session)
@@ -2157,9 +2127,7 @@ export async function resumeSession(
       args,
       env: runner.getEnv(sessionId)
     })
-    if (resolvedModel !== (session.model as string)) {
-      db.updateSession(sessionId, { model: resolvedModel })
-    }
+    launchModel = resolvedModel
 
     // Re-enable Remote Control if previously set
     if (session.remote_control && provider === 'claude') {
@@ -2167,14 +2135,15 @@ export async function resumeSession(
     }
   }
   const pid = pty.getPid(sessionId)
-  db.updateSession(sessionId, {
+  await persistTerminalLaunch(pty, sessionId, () => db.updateSession(sessionId, {
+    model: launchModel,
     status: 'active',
     pid: pid ?? null,
     started_at: Math.floor(Date.now() / 1000),
     last_output_tail: null,
     last_exit_code: null,
     last_exited_at: null
-  })
+  }))
 
   return db.getSession(sessionId)
 }
@@ -2363,7 +2332,7 @@ function writeAgentManifest(
   fs.writeFileSync(path.join(dir, 'agent.json'), JSON.stringify(manifest, null, 2), 'utf8')
 }
 
-export function addAgent(
+export async function addAgent(
   { db }: HandlerServices,
   data: {
     id?: string; name: string; description?: string; system_prompt?: string; mcp_config?: string;
@@ -2371,11 +2340,11 @@ export function addAgent(
     mission?: string; auto_start?: boolean; auto_restart?: boolean; restart_delay?: number; max_restarts?: number; schedule_minutes?: number;
     provider?: string; model?: string
   }
-): any {
+): Promise<any> {
   requireStandaloneAgents(db)
   const id = data.id || uuidv4()
-  const resolvedProvider = data.provider || getDefaultProviderId(db)
-  const resolvedModel = resolveLaunchModel(db, resolvedProvider, data.model, { refresh: resolvedProvider === 'codex' })
+  const resolvedProvider = data.provider || await getDefaultProviderId(db)
+  const resolvedModel = await resolveLaunchModel(db, resolvedProvider, data.model)
   // Create scratch directory for this agent
   const cwd = path.join(os.homedir(), '.sorcerer', 'agents', id)
   fs.mkdirSync(cwd, { recursive: true })
@@ -2441,23 +2410,26 @@ export function removeAgent(
   }, 3000)
 }
 
-export function startAgent(
+export function startAgent(services: HandlerServices, agentId: string): Promise<any> {
+  return runTerminalAction(services, agentId, startAgentProcess)
+}
+
+async function startAgentProcess(
   { db, pty }: HandlerServices,
   agentId: string
-): any {
+): Promise<any> {
   requireStandaloneAgents(db)
   const agent = db.getAgent(agentId)
   if (!agent) throw new Error('Agent not found')
 
-  if (pty.isRunning(agentId)) {
-    pty.kill(agentId)
-  }
+  await pty.killSessionAndWait(agentId)
 
   const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
   fs.mkdirSync(cwd, { recursive: true })
   
   const provider = (agent.provider as string) || 'claude'
-  const resolvedModel = resolveLaunchModel(db, provider, agent.model as string, { refresh: provider === 'codex' })
+  const resolvedModel = await resolveLaunchModel(db, provider, agent.model as string)
+  assertLaunchTarget(db, pty, 'agent', agentId)
   const runner = getProviderRunner(provider)
   ensureProviderTrust(provider, cwd)
 
@@ -2469,10 +2441,12 @@ export function startAgent(
     model: resolvedModel
   })
 
+  let providerSessionId: string | undefined
   if (runner.sessionBackend) {
-    const plan = runner.sessionBackend.fresh()
+    const plan = await runner.sessionBackend.fresh()
+    assertLaunchTarget(db, pty, 'agent', agentId)
     args.push(...plan.args)
-    db.updateAgent(agentId, { provider_session_id: plan.id })
+    providerSessionId = plan.id
   }
 
   if (provider === 'claude') {
@@ -2485,11 +2459,8 @@ export function startAgent(
     args,
     env: runner.getEnv(agentId)
   })
-  if (resolvedModel !== (agent.model as string)) {
-    db.updateAgent(agentId, { model: resolvedModel })
-  }
   const pid = pty.getPid(agentId)
-  db.updateAgent(agentId, { status: 'active', pid: pid ?? null })
+  await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, { status: 'active', pid: pid ?? null, model: resolvedModel, provider_session_id: providerSessionId }))
 
   // Enable Remote Control if configured (only for interactive agents, and if supported)
   if (agent.remote_control && !agent.mission && provider === 'claude') {
@@ -2499,10 +2470,14 @@ export function startAgent(
   return db.getAgent(agentId)
 }
 
-export function resumeAgent(
+export function resumeAgent(services: HandlerServices, agentId: string): Promise<any> {
+  return runTerminalAction(services, agentId, resumeAgentProcess)
+}
+
+async function resumeAgentProcess(
   { db, pty }: HandlerServices,
   agentId: string
-): any {
+): Promise<any> {
   requireStandaloneAgents(db)
   const agent = db.getAgent(agentId)
   if (!agent) throw new Error('Agent not found')
@@ -2510,15 +2485,14 @@ export function resumeAgent(
   const backend = getProviderRunner(agent.provider || 'claude').sessionBackend
   const sessionPlan = backend?.resume(agent.provider_session_id, path.join(os.homedir(), '.sorcerer', 'agents', agentId))
 
-  if (pty.isRunning(agentId)) {
-    pty.kill(agentId)
-  }
+  await pty.killSessionAndWait(agentId)
 
   const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
   fs.mkdirSync(cwd, { recursive: true })
   
   const provider = (agent.provider as string) || 'claude'
-  const resolvedModel = resolveLaunchModel(db, provider, agent.model as string, { refresh: provider === 'codex' })
+  const resolvedModel = await resolveLaunchModel(db, provider, agent.model as string)
+  assertLaunchTarget(db, pty, 'agent', agentId)
   const runner = getProviderRunner(provider)
   ensureProviderTrust(provider, cwd)
 
@@ -2542,11 +2516,8 @@ export function resumeAgent(
     args,
     env: runner.getEnv(agentId)
   })
-  if (resolvedModel !== (agent.model as string)) {
-    db.updateAgent(agentId, { model: resolvedModel })
-  }
   const pid = pty.getPid(agentId)
-  db.updateAgent(agentId, { status: 'active', pid: pid ?? null })
+  await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, { status: 'active', pid: pid ?? null, model: resolvedModel }))
 
   // Re-enable Remote Control if configured
   if (agent.remote_control && provider === 'claude') {
@@ -2556,23 +2527,26 @@ export function resumeAgent(
   return db.getAgent(agentId)
 }
 
-export function restartAgent(
+export function restartAgent(services: HandlerServices, agentId: string): Promise<any> {
+  return runTerminalAction(services, agentId, restartAgentProcess)
+}
+
+async function restartAgentProcess(
   { db, pty }: HandlerServices,
   agentId: string
-): any {
+): Promise<any> {
   requireStandaloneAgents(db)
   const agent = db.getAgent(agentId)
   if (!agent) throw new Error('Agent not found')
 
-  if (pty.isRunning(agentId)) {
-    pty.kill(agentId)
-  }
+  await pty.killSessionAndWait(agentId)
 
   const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
   fs.mkdirSync(cwd, { recursive: true })
   
   const provider = (agent.provider as string) || 'claude'
-  const resolvedModel = resolveLaunchModel(db, provider, agent.model as string, { refresh: provider === 'codex' })
+  const resolvedModel = await resolveLaunchModel(db, provider, agent.model as string)
+  assertLaunchTarget(db, pty, 'agent', agentId)
   const runner = getProviderRunner(provider)
   ensureProviderTrust(provider, cwd)
 
@@ -2585,10 +2559,12 @@ export function restartAgent(
     hasHistory: false
   })
 
+  let providerSessionId: string | undefined
   if (runner.sessionBackend) {
-    const plan = runner.sessionBackend.fresh()
+    const plan = await runner.sessionBackend.fresh()
+    assertLaunchTarget(db, pty, 'agent', agentId)
     args.push(...plan.args)
-    db.updateAgent(agentId, { provider_session_id: plan.id })
+    providerSessionId = plan.id
   }
 
   if (provider === 'claude') {
@@ -2601,11 +2577,8 @@ export function restartAgent(
     args,
     env: runner.getEnv(agentId)
   })
-  if (resolvedModel !== (agent.model as string)) {
-    db.updateAgent(agentId, { model: resolvedModel })
-  }
   const pid = pty.getPid(agentId)
-  db.updateAgent(agentId, { status: 'active', pid: pid ?? null })
+  await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, { status: 'active', pid: pid ?? null, model: resolvedModel, provider_session_id: providerSessionId }))
 
   // Re-enable Remote Control if configured
   if (agent.remote_control && provider === 'claude') {
@@ -2728,13 +2701,13 @@ export function setSetting(
 
 export function listProviders(
   { db }: HandlerServices
-): any[] {
+): Promise<any[]> {
   return listProviderRegistry(db)
 }
 
 export function refreshProviders(
   { db }: HandlerServices
-): any[] {
+): Promise<any[]> {
   return refreshProviderRegistry(db)
 }
 

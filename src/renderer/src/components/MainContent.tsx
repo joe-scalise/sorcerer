@@ -245,7 +245,7 @@ function TerminalPanel({ session, agent, particlesEnabled, isFocused = true }: {
     return <IdleSessionPanel session={session!} />
   }
 
-  return <TerminalView sessionId={activeItem.id} isFocused={isFocused} />
+  return <TerminalView sessionId={activeItem.id} pid={activeItem.pid} isFocused={isFocused} />
 }
 
 function SplitDivider({ direction, onDrag }: { direction: 'horizontal' | 'vertical'; onDrag: (ratio: number) => void }) {
@@ -643,7 +643,7 @@ function SplitNodeView({ node }: { node: SplitNode }) {
             session?.type === 'quick-terminal' ? <IdleQuickTerminalPanel session={session} />
             : agent ? <IdleAgentPanel agent={agent} /> : <IdleSessionPanel session={session!} />
           ) : activeItem ? (
-            <TerminalView sessionId={activeItem.id} isFocused={isFocused} />
+            <TerminalView sessionId={activeItem.id} pid={agent?.mission && agent.schedule_minutes > 0 ? null : activeItem.pid} isFocused={isFocused} />
           ) : (
             <div className="terminal-placeholder">
               <TerminalIcon className="terminal-placeholder-icon" />
