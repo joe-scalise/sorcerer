@@ -14,7 +14,7 @@ interface SessionState {
   loading: boolean
   pendingActions: Record<string, 'resume' | 'restart'>
 
-  loadSessions: (projectId?: string) => Promise<void>
+  loadSessions: (projectId?: string) => Promise<boolean>
   createSession: (projectId: string, name: string, useMainRepo?: boolean, bypassPermissions?: boolean, remoteControl?: boolean, provider?: string, model?: string) => Promise<{ session: Session; error?: string } | { session: null; error: string }>
   createQuickTerminal: (sourceSessionId: string) => Promise<Session | null>
   killSession: (sessionId: string) => Promise<void>
@@ -43,9 +43,11 @@ export const useSessionStore = create<SessionState>()(
     try {
       const sessions = await getApi().session.list(projectId)
       set({ sessions, loading: false })
+      return true
     } catch (err) {
       console.error('[session-store] loadSessions failed:', err)
       set({ loading: false })
+      return false
     }
   },
 
@@ -82,11 +84,7 @@ export const useSessionStore = create<SessionState>()(
   killSession: async (sessionId) => {
     try {
       await getApi().session.kill(sessionId)
-      set((state) => ({
-        sessions: state.sessions.map((s) =>
-          s.id === sessionId ? { ...s, status: 'idle' as const, pid: null } : s
-        )
-      }))
+      get().updateSessionInStore(sessionId, { status: 'idle', pid: null })
     } catch (err) {
       console.error('[session-store] killSession failed:', err)
     }
@@ -95,11 +93,7 @@ export const useSessionStore = create<SessionState>()(
   archiveSession: async (sessionId) => {
     try {
       await getApi().session.archive(sessionId)
-      set((state) => ({
-        sessions: state.sessions.map((s) =>
-          s.id === sessionId ? { ...s, status: 'archived' as const, pid: null } : s
-        )
-      }))
+      get().updateSessionInStore(sessionId, { status: 'archived', pid: null })
     } catch (err) {
       console.error('[session-store] archiveSession failed:', err)
       throw err
@@ -150,9 +144,6 @@ export const useSessionStore = create<SessionState>()(
       pendingActions: { ...state.pendingActions, [sessionId]: 'restart' }
     }))
     try {
-      // Dispose cached terminal so the restarted session gets a fresh terminal
-      disposeTerminal(sessionId)
-
       const session = await getApi().session.restart(sessionId)
       if (session) {
         set((state) => ({
@@ -175,10 +166,6 @@ export const useSessionStore = create<SessionState>()(
       pendingActions: { ...state.pendingActions, [sessionId]: 'resume' }
     }))
     try {
-      // Dispose cached terminal so the resumed session gets a fresh terminal
-      // with clean IPC listeners — prevents stale output from prior run
-      disposeTerminal(sessionId)
-
       const session = await getApi().session.resume(sessionId)
       if (session) {
         set((state) => ({
@@ -281,6 +268,10 @@ export const useSessionStore = create<SessionState>()(
   },
 
   updateSessionInStore: (id, updates) => {
+    if (!get().sessions.some((session) => session.id === id)) return
+    // Ended sessions show a placeholder, and resuming starts a fresh xterm.
+    // Drop the old scrollback, DOM and IPC listeners as soon as the run ends.
+    if (updates.status === 'idle' || updates.status === 'archived') disposeTerminal(id)
     set((state) => ({
       sessions: state.sessions.map((s) =>
         s.id === id ? { ...s, ...updates } : s

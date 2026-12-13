@@ -1,25 +1,50 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import type { DatabaseService } from '../database-service'
-import { listProviders, resolveLaunchModel } from '../provider-registry'
+import { cancelProviderRefresh, listProviders, refreshProviders, resolveLaunchModel } from '../provider-registry'
 
-vi.mock('child_process', () => ({ spawnSync: () => ({ status: 0, stdout: 'Usage: cli --model <model>', stderr: '' }) }))
+const execFile = vi.hoisted(() => vi.fn((_command: string, _args: string[], _options: unknown, cb: Function) => {
+  setImmediate(() => cb(null, 'Usage: cli --model <model>', ''))
+  return { stdin: null }
+}))
+vi.mock('child_process', () => ({ execFile }))
 const settings = new Map<string, string>()
 const db = {
   getSetting: (key: string) => settings.get(key),
   setSetting: (key: string, value: string) => settings.set(key, value)
 } as unknown as DatabaseService
-beforeEach(() => settings.clear())
+beforeEach(() => { settings.clear(); execFile.mockClear() })
 
-it('discovers newly shipped providers from an existing cached installation and preserves model settings', () => {
+it('discovers newly shipped providers from an existing cached installation and preserves model settings', async () => {
   settings.set('providerRegistry', JSON.stringify({ providers: [{ id: 'claude', name: 'Claude Code', detected: true, models: ['model'] }], refreshedAt: 1 }))
   settings.set('defaultProvider', 'claude')
   settings.set('defaultModel.claude', 'saved-model')
-  const providers = listProviders(db)
+  const providers = await listProviders(db)
   expect(providers.find(provider => provider.id === 'copilot')).toMatchObject({ detected: true, supportsMcpConfig: true, supportsModelOverride: true })
   expect(providers.find(provider => provider.id === 'claude')).toMatchObject({ isDefault: true, defaultModel: 'saved-model' })
-  expect(resolveLaunchModel(db, 'copilot')).toBe('')
-  expect(resolveLaunchModel(db, 'copilot', 'account-specific-model')).toBe('account-specific-model')
+  expect(await resolveLaunchModel(db, 'copilot')).toBe('')
+  expect(await resolveLaunchModel(db, 'copilot', 'account-specific-model')).toBe('account-specific-model')
   settings.set('defaultProvider', 'copilot')
   settings.set('defaultModel', 'legacy-claude-model')
-  expect(resolveLaunchModel(db, 'copilot')).toBe('')
+  expect(await resolveLaunchModel(db, 'copilot')).toBe('')
+})
+
+it('shares a cold scan and launches repeated Codex sessions from the cache', async () => {
+  const refresh = refreshProviders(db)
+  expect(refreshProviders(db)).toBe(refresh)
+  const [providers, listed] = await Promise.all([refresh, listProviders(db)])
+  expect(listed).toEqual(providers)
+  expect(execFile).toHaveBeenCalledTimes(providers.length)
+  settings.set('defaultModel.codex', 'saved-codex-model')
+  expect(await resolveLaunchModel(db, 'codex')).toBe('saved-codex-model')
+  expect(await resolveLaunchModel(db, 'codex', 'my-custom-model')).toBe('my-custom-model')
+  expect(execFile).toHaveBeenCalledTimes(providers.length)
+})
+
+it('discards a cancelled startup scan and permits a fresh attempt', async () => {
+  const refresh = refreshProviders(db)
+  cancelProviderRefresh(db)
+  await expect(refresh).rejects.toMatchObject({ name: 'AbortError' })
+  expect(settings.has('providerRegistry')).toBe(false)
+  expect(execFile).toHaveBeenCalledTimes(1)
+  expect(await refreshProviders(db)).toHaveLength(5)
 })

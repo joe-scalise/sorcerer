@@ -36,16 +36,16 @@ export class DatabaseService {
   private dbPath: string
   private ready: Promise<void>
 
-  constructor() {
+  constructor(options: { recoverOnStartup?: boolean } = {}) {
     const dbDir = path.join(os.homedir(), '.sorcerer')
     if (!fs.existsSync(dbDir)) {
       fs.mkdirSync(dbDir, { recursive: true })
     }
     this.dbPath = path.join(dbDir, 'sorcerer.db')
-    this.ready = this.init()
+    this.ready = this.init(options.recoverOnStartup ?? false)
   }
 
-  private async init(): Promise<void> {
+  private async init(recoverOnStartup: boolean): Promise<void> {
     // Locate the sql.js WASM binary - resolve from the module itself
     const sqlJsDir = path.dirname(require.resolve('sql.js'))
     const wasmPath = path.join(sqlJsDir, 'sql-wasm.wasm')
@@ -54,15 +54,27 @@ export class DatabaseService {
     })
     this.sql = SQL
 
-    if (fs.existsSync(this.dbPath)) {
-      const buffer = fs.readFileSync(this.dbPath)
-      this.db = new SQL.Database(buffer)
-    } else {
-      this.db = new SQL.Database()
+    let buffer: Buffer | undefined
+    try {
+      buffer = await fs.promises.readFile(this.dbPath)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-
-    this.db.run('PRAGMA foreign_keys = ON;')
-    this.runMigrations()
+    this.db = new SQL.Database(buffer)
+    try {
+      this.db.run('PRAGMA foreign_keys = ON;')
+      const schemaVersion = () => this.db!.exec('PRAGMA schema_version')[0].values[0][0]
+      const originalVersion = schemaVersion()
+      this.runMigrations()
+      if (recoverOnStartup) this.recoverStartupState()
+      const rowsChanged = this.db.exec('SELECT total_changes()')[0].values[0][0]
+      if (originalVersion !== schemaVersion() || rowsChanged) this.save()
+    } catch (error) {
+      // Never flush partially migrated or recovered state on shutdown.
+      this.db.close()
+      this.db = null
+      throw error
+    }
   }
 
   async ensureReady(): Promise<void> {
@@ -338,7 +350,19 @@ export class DatabaseService {
       ON mobile_devices(token_hash);
     `)
 
-    this.save()
+  }
+
+  private recoverStartupState(): void {
+    if (!this.db) return
+    // PTYs from the previous process are gone. Recover all rows in memory,
+    // then atomically persist them with migrations before exposing the database.
+    this.db.run("UPDATE sessions SET status = 'idle', pid = NULL WHERE status = 'active'")
+    this.db.run("UPDATE agents SET status = 'idle', pid = NULL WHERE status = 'active'")
+    this.db.run("DELETE FROM sessions WHERE type = 'quick-terminal' AND status = 'idle'")
+    if (!this.getSetting('teamLinkCleanupDone')) {
+      this.db.run("UPDATE sessions SET team_name = NULL WHERE team_name != ''")
+      this.db.run("INSERT OR REPLACE INTO settings (key, value) VALUES ('teamLinkCleanupDone', '1')")
+    }
   }
 
   // Briefing archive operations
@@ -377,9 +401,9 @@ export class DatabaseService {
     // rename stays on one filesystem.
     // sql.js closes and reopens its connection during export, resetting PRAGMAs.
     // Restore foreign-key enforcement before any subsequent writes.
-    let data: Buffer
+    let data: Uint8Array
     try {
-      data = Buffer.from(this.db.export())
+      data = this.db.export()
     } finally {
       this.db.run('PRAGMA foreign_keys = ON;')
     }

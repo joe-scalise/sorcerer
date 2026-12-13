@@ -7,19 +7,24 @@ interface PTYSession {
   ptyProcess: pty.IPty
   sessionId: string
   exited: Promise<Error | undefined>
+  processExited: boolean
+  stopState: 'none' | 'requested' | 'timed-out'
 }
+
+type ExitListener = (sessionId: string, exitCode: number, stopRequested: boolean) => void | Promise<void>
 
 export class PTYService {
   private sessions: Map<string, PTYSession> = new Map()
   /** Includes terminated PTYs until their real exit event and listeners finish. */
-  private liveSessions: Set<PTYSession> = new Set()
+  private liveSessions: Map<string, PTYSession> = new Map()
   private mainWindow: BrowserWindow
   private customShell: string | undefined
   private spawnsBlocked = false
   private outputListeners: ((sessionId: string, data: string) => void)[] = []
-  private exitListeners: ((sessionId: string, exitCode: number) => void)[] = []
+  private exitListeners: ExitListener[] = []
   /** Extra windows that should receive terminal data for a given session */
   private extraListeners: Map<string, Set<WebContents>> = new Map()
+  private observedWindows = new WeakSet<WebContents>()
   /** Scrollback buffer for terminal replay in pop-out windows */
   readonly scrollback: ScrollbackBuffer = new ScrollbackBuffer()
 
@@ -29,6 +34,10 @@ export class PTYService {
 
   setCustomShell(shell: string | undefined): void {
     this.customShell = shell
+  }
+
+  get launchesBlocked(): boolean {
+    return this.spawnsBlocked
   }
 
   setSpawnsBlocked(blocked: boolean): void {
@@ -46,17 +55,23 @@ export class PTYService {
   }
 
   /** Register a listener for all PTY exits */
-  onExit(listener: (sessionId: string, exitCode: number) => void): void {
+  onExit(listener: ExitListener): void {
     this.exitListeners.push(listener)
   }
 
   /** Remove a previously registered exit listener */
-  removeExitListener(listener: (sessionId: string, exitCode: number) => void): void {
+  removeExitListener(listener: ExitListener): void {
     this.exitListeners = this.exitListeners.filter((l) => l !== listener)
   }
 
   /** Subscribe an extra WebContents to a session's terminal output */
   addListener(sessionId: string, wc: WebContents): void {
+    if (!this.observedWindows.has(wc)) {
+      this.observedWindows.add(wc)
+      wc.once('destroyed', () => {
+        for (const id of this.extraListeners.keys()) this.removeListener(id, wc)
+      })
+    }
     let set = this.extraListeners.get(sessionId)
     if (!set) {
       set = new Set()
@@ -85,6 +100,7 @@ export class PTYService {
     env?: Record<string, string>
   }): void {
     if (this.spawnsBlocked) throw new Error('Sorcerer is preparing to restart. New terminals cannot start yet.')
+    if (this.liveSessions.has(sessionId)) throw new Error('The previous terminal is still running or saving its exit state.')
     let file: string
     let args: string[]
 
@@ -115,11 +131,12 @@ export class PTYService {
 
     let finishExit!: (error?: Error) => void
     const exited = new Promise<Error | undefined>((resolve) => { finishExit = resolve })
-    const session: PTYSession = { ptyProcess, sessionId, exited }
+    const session: PTYSession = { ptyProcess, sessionId, exited, processExited: false, stopState: 'none' }
     this.sessions.set(sessionId, session)
-    this.liveSessions.add(session)
+    this.liveSessions.set(sessionId, session)
 
     ptyProcess.onData((data: string) => {
+      if (session.processExited) return
       // Store in scrollback for pop-out replay
       this.scrollback.append(sessionId, data)
 
@@ -147,7 +164,9 @@ export class PTYService {
       for (const listener of this.outputListeners) listener(sessionId, data)
     })
 
-    ptyProcess.onExit(({ exitCode }) => {
+    ptyProcess.onExit(async ({ exitCode }) => {
+      if (session.processExited) return
+      session.processExited = true
       // A closing window or one failing consumer must not skip persistence
       // listeners, leave a wait pending, or hide a still-running PTY on retry.
       let exitError: Error | undefined
@@ -167,17 +186,25 @@ export class PTYService {
             }
           } catch { /* window already destroyed */ }
         }
-        this.extraListeners.delete(sessionId)
+        // A popout remains subscribed when it resumes the same session.
+        // Panel removal or window destruction owns the subscription lifetime.
       }
 
+      const pending: Promise<void>[] = []
       for (const listener of [...this.exitListeners]) {
-        try { listener(sessionId, exitCode) } catch (error) {
+        try {
+          const task = listener(sessionId, exitCode, session.stopState !== 'none')
+          if (task) pending.push(task)
+        } catch (error) {
           exitError ??= error instanceof Error ? error : new Error('A terminal exit handler failed.')
         }
       }
       if (this.sessions.get(sessionId) === session) this.sessions.delete(sessionId)
       this.scrollback.remove(sessionId)
-      this.liveSessions.delete(session)
+      for (const result of await Promise.allSettled(pending)) {
+        if (result.status === 'rejected') exitError ??= new Error('A terminal exit handler failed.', { cause: result.reason })
+      }
+      this.liveSessions.delete(sessionId)
       finishExit(exitError)
       if (exitError) console.error(`[pty] Exit handler failed for ${sessionId}:`, exitError)
     })
@@ -199,12 +226,20 @@ export class PTYService {
 
   kill(sessionId: string): void {
     const session = this.sessions.get(sessionId)
-    if (session) {
+    if (session) this.requestStop(session)
+  }
+
+  private requestStop(session: PTYSession): void {
+    if (session.processExited || session.stopState === 'requested') return
+    const previousState = session.stopState
+    session.stopState = 'requested'
+    try {
       session.ptyProcess.kill()
-      this.sessions.delete(sessionId)
+      this.sessions.delete(session.sessionId)
+    } catch (error) {
+      session.stopState = previousState
+      throw error
     }
-    // Scrollback is released on the PTY exit event so exit handlers can still inspect it.
-    this.extraListeners.delete(sessionId)
   }
 
   killAll(): void {
@@ -214,27 +249,22 @@ export class PTYService {
   }
 
   async killAllAndWait(timeoutMs = 1500): Promise<void> {
-    const sessionIds = Array.from(this.sessions.keys())
-    if (sessionIds.length === 0) return
-
-    await Promise.all(sessionIds.map((sessionId) => this.killAndWait(sessionId, timeoutMs)))
+    const results = await Promise.allSettled(Array.from(this.liveSessions.values(), (session) => this.waitForExit(session, timeoutMs, false)))
+    for (const result of results) {
+      if (result.status === 'rejected') console.error('[pty] Failed to stop a terminal during shutdown:', result.reason)
+    }
   }
 
   /** Update installation must never proceed merely because its wait expired. */
   async killAllAndWaitStrict(timeoutMs = 10_000): Promise<void> {
-    const sessions = [...this.liveSessions]
+    const sessions = [...this.liveSessions.values()]
     const results = await Promise.allSettled(sessions.map((session) => this.waitForExit(session, timeoutMs, true)))
     const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
     if (failure) throw failure.reason
   }
 
-  private killAndWait(sessionId: string, timeoutMs: number): Promise<void> {
-    const session = this.sessions.get(sessionId)
-    return session ? this.waitForExit(session, timeoutMs, false) : Promise.resolve()
-  }
-
   async killSessionAndWait(sessionId: string, timeoutMs = 10_000): Promise<void> {
-    const session = this.sessions.get(sessionId)
+    const session = this.liveSessions.get(sessionId)
     if (session) await this.waitForExit(session, timeoutMs, true)
   }
 
@@ -248,19 +278,16 @@ export class PTYService {
         if (error) reject(error)
         else resolve()
       }
-      const timer = setTimeout(() => finish(strict
-        ? new Error(`Terminal ${session.sessionId} did not stop within ${timeoutMs} ms. Try again after it exits.`)
-        : undefined), timeoutMs)
-      // This resolves only after every exit consumer has been invoked, including
-      // the main process listeners that enqueue session state persistence.
+      const timer = setTimeout(() => {
+        if (!session.processExited) session.stopState = 'timed-out'
+        finish(strict ? new Error(`Terminal ${session.sessionId} did not stop within ${timeoutMs} ms. Try again after it exits.`) : undefined)
+      }, timeoutMs)
+      // Wait for both the native exit and its asynchronous persistence.
       void session.exited.then((error) => finish(strict ? error : undefined))
       try {
-        session.ptyProcess.kill()
-        if (this.sessions.get(session.sessionId) === session) this.sessions.delete(session.sessionId)
+        this.requestStop(session)
       } catch (error) {
         finish(error instanceof Error ? error : new Error(`Could not stop terminal ${session.sessionId}.`))
-      } finally {
-        this.extraListeners.delete(session.sessionId)
       }
     })
   }

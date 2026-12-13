@@ -18,6 +18,7 @@ import os from 'os'
 import fs from 'fs'
 import { DatabaseService } from './database-service'
 import { PTYService } from './pty-service'
+import { persistTerminalLaunch } from './terminal-launch'
 import { ensureProviderTrust } from '../ipc/shared-handlers'
 import { getProviderRunner } from './provider-runners'
 import { resolveLaunchModel } from './provider-registry'
@@ -35,6 +36,7 @@ export class AgentOrchestrator {
   private initialCheckTimer: ReturnType<typeof setTimeout> | null = null
   private missionInputTimers = new Set<ReturnType<typeof setTimeout>>()
   private exitListenerRegistered = false
+  private launchingAgents = new Set<string>()
   private runningAgents = new Map<string, RunningAgent>()
 
   constructor(
@@ -119,10 +121,14 @@ export class AgentOrchestrator {
       const nextRunAt = lastRun + intervalSeconds
 
       if (now >= nextRunAt) {
-        try { this.runAgent(agent) } catch (error) {
+        void this.runAgent(agent).catch(error => {
           console.error(`[orchestrator] Failed to launch agent ${agent.id}:`, error)
-          this.db.updateAgent(agent.id, { status: 'idle', pid: null, last_run_at: now })
-        }
+          try {
+            this.db.updateAgent(agent.id, { status: 'idle', pid: null, last_run_at: now })
+          } catch (saveError) {
+            console.error(`[orchestrator] Could not save failed launch for ${agent.id}:`, saveError)
+          }
+        })
       }
     }
   }
@@ -130,14 +136,25 @@ export class AgentOrchestrator {
   /**
    * Execute an agent's mission.
    */
-  private runAgent(agent: any): void {
-    if (!this.pollInterval) return
+  private async runAgent(agent: any): Promise<void> {
+    const schedule = this.pollInterval
+    if (!schedule || this.launchingAgents.has(agent.id)) return
+    this.launchingAgents.add(agent.id)
+    try {
+      await this.launchAgent(agent, schedule)
+    } finally {
+      this.launchingAgents.delete(agent.id)
+    }
+  }
+
+  private async launchAgent(agent: any, schedule: ReturnType<typeof setInterval>): Promise<void> {
     const agentId = agent.id as string
     const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
     fs.mkdirSync(cwd, { recursive: true })
 
     const providerId = (agent.provider as string) || 'claude'
-    const resolvedModel = resolveLaunchModel(this.db, providerId, agent.model as string, { refresh: providerId === 'codex' })
+    const resolvedModel = await resolveLaunchModel(this.db, providerId, agent.model as string)
+    if (this.pollInterval !== schedule || this.pty.launchesBlocked || this.pty.isRunning(agentId) || !this.db.getAgent(agentId)) return
     const runner = getProviderRunner(providerId)
 
     ensureProviderTrust(providerId, cwd)
@@ -153,12 +170,14 @@ export class AgentOrchestrator {
       model: resolvedModel
     })
 
+    let providerSessionId: string | undefined
     if (runner.sessionBackend) {
       const plan = agent.provider_session_id
         ? runner.sessionBackend.resume(agent.provider_session_id, cwd)
-        : runner.sessionBackend.fresh()
+        : await runner.sessionBackend.fresh()
+      if (this.pollInterval !== schedule || this.pty.launchesBlocked || this.pty.isRunning(agentId) || !this.db.getAgent(agentId)) return
       args.push(...plan.args)
-      this.db.updateAgent(agentId, { provider_session_id: plan.id })
+      providerSessionId = plan.id
     }
 
     const startedAt = Math.floor(Date.now() / 1000)
@@ -175,12 +194,11 @@ export class AgentOrchestrator {
       this.runningAgents.delete(agentId)
       throw error
     }
-    if (resolvedModel !== (agent.model as string)) {
-      this.db.updateAgent(agentId, { model: resolvedModel })
-    }
 
     const pid = this.pty.getPid(agentId)
-    this.db.updateAgent(agentId, { status: 'active', pid: pid ?? null, last_run_at: startedAt })
+    await persistTerminalLaunch(this.pty, agentId, () => this.db.updateAgent(agentId, {
+      status: 'active', pid: pid ?? null, last_run_at: startedAt, model: resolvedModel, provider_session_id: providerSessionId
+    }))
 
     // Notify renderer
     this.notifyRenderer('agent:restarted', agentId, 'active', pid ?? null)
@@ -261,12 +279,12 @@ export class AgentOrchestrator {
   /**
    * Manually trigger a run for an agent (outside of schedule).
    */
-  runNow(agentId: string): void {
+  async runNow(agentId: string): Promise<void> {
     if (!getFeatureFlags(this.db).standaloneAgents || !this.pollInterval) return
     const agent = this.db.getAgent(agentId)
     if (!agent || !agent.mission) return
     if (this.runningAgents.has(agentId) || this.pty.isRunning(agentId)) return
-    this.runAgent(agent)
+    await this.runAgent(agent)
   }
 
   private notifyRenderer(channel: string, ...args: any[]): void {

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { BrowserWindow } from 'electron'
+import type { BrowserWindow, WebContents } from 'electron'
+import { EventEmitter } from 'node:events'
 
 const mocked = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock('node-pty', () => ({ spawn: mocked.spawn }))
@@ -49,9 +50,9 @@ describe('PTY shutdown before updates', () => {
     const first = spawn('first')
     const second = spawn('second')
     const called: string[] = []
-    service.onExit((id) => called.push(`first:${id}`))
+    service.onExit((id) => { called.push(`first:${id}`) })
     const waiting = service.killAllAndWaitStrict()
-    service.onExit((id) => called.push(`last:${id}`))
+    service.onExit((id) => { called.push(`last:${id}`) })
     let finished = false
     void waiting.then(() => { finished = true; called.push('finished') })
     first.exit()
@@ -87,6 +88,8 @@ describe('PTY shutdown before updates', () => {
   it('includes a process previously killed through the ordinary API until actual exit', async () => {
     const { service, spawn } = setup()
     const process = spawn('already-killed')
+    const didExit = vi.fn()
+    service.onExit(didExit)
     service.kill('already-killed')
     const waiting = service.killAllAndWaitStrict()
     let finished = false
@@ -95,6 +98,45 @@ describe('PTY shutdown before updates', () => {
     expect(finished).toBe(false)
     process.exit()
     await waiting
+    expect(process.kill).toHaveBeenCalledOnce()
+    expect(didExit).toHaveBeenCalledWith('already-killed', 0, true)
+  })
+
+  it('waits for a stopped terminal to save its identity before reusing its id', async () => {
+    const { service, spawn } = setup()
+    const old = spawn('restored')
+    let finishSave!: () => void
+    service.onExit(() => new Promise<void>(resolve => { finishSave = resolve }))
+    service.kill('restored')
+    old.exit()
+    let ready = false
+    const waiting = service.killSessionAndWait('restored').then(() => { ready = true })
+    await Promise.resolve()
+    expect(ready).toBe(false)
+    expect(old.kill).toHaveBeenCalledTimes(1)
+    expect(() => service.spawn('restored', '.')).toThrow('saving its exit state')
+    finishSave()
+    await waiting
+    spawn('restored')
+    expect(service.isRunning('restored')).toBe(true)
+  })
+
+  it('streams resumed terminal output to an existing popout until its window closes', async () => {
+    const { service, spawn } = setup()
+    const window = Object.assign(new EventEmitter(), { isDestroyed: () => false, send: vi.fn() })
+    const first = spawn('resumed')
+    service.addListener('resumed', window as unknown as WebContents)
+    const stopping = service.killSessionAndWait('resumed')
+    first.exit()
+    await stopping
+    expect(window.send).toHaveBeenCalledWith('terminal:exit:resumed', 0)
+    const next = spawn('resumed')
+    const onData = next.onData.mock.calls[0][0]
+    onData('new output')
+    expect(window.send).toHaveBeenCalledWith('terminal:data:resumed', 'new output')
+    window.emit('destroyed')
+    onData('after close')
+    expect(window.send).toHaveBeenCalledTimes(2)
   })
 
   it('cleans timers on kill errors and still waits for the other terminals', async () => {
@@ -128,7 +170,7 @@ describe('PTY shutdown before updates', () => {
     const waiting = service.killAllAndWaitStrict(100)
     process.exit()
     await expect(waiting).rejects.toThrow('persistence failed')
-    expect(later).toHaveBeenCalledWith('session', 0)
+    expect(later).toHaveBeenCalledWith('session', 0, true)
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -140,6 +182,26 @@ describe('PTY shutdown before updates', () => {
     await vi.advanceTimersByTimeAsync(100)
     await expect(waiting).resolves.toBeUndefined()
     expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('continues ordinary cleanup after a native kill fails and lets other terminals persist', async () => {
+    const { service, spawn } = setup()
+    const broken = spawn('broken')
+    const other = spawn('other')
+    broken.kill.mockImplementationOnce(() => { throw new Error('kill failed') })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const waiting = service.killAllAndWait()
+    let drained = false
+    void waiting.then(() => { drained = true })
+    await Promise.resolve()
+    expect(drained).toBe(false)
+    other.exit()
+    await waiting
+    expect(logged).toHaveBeenCalledOnce()
+    const didExit = vi.fn()
+    service.onExit(didExit)
+    broken.exit()
+    expect(didExit).toHaveBeenCalledWith('broken', 0, false)
   })
 
   it('handles a synchronous exit fired from kill without missing the event', async () => {

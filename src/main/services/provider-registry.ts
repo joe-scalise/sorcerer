@@ -1,4 +1,4 @@
-import { spawnSync } from 'child_process'
+import { probeProviderBinary } from './provider-probe'
 import { DatabaseService } from './database-service'
 import { getProviderRunners, type ProviderRunner } from './provider-runners'
 
@@ -31,33 +31,35 @@ export interface ProviderRegistryEntry extends StoredProviderEntry {
   isDefault: boolean
 }
 
-export function getDefaultProviderId(db: DatabaseService): string {
-  const providers = listProviders(db)
+export async function getDefaultProviderId(db: DatabaseService): Promise<string> {
+  const providers = await listProviders(db)
   return providers.find((provider) => provider.isDefault)?.id || providers[0]?.id || 'claude'
 }
 
-export function resolveLaunchModel(
+export async function resolveLaunchModel(
   db: DatabaseService,
   providerId: string,
-  requestedModel?: string,
-  options?: { refresh?: boolean }
-): string {
-  const providers = options?.refresh ? refreshProviders(db) : listProviders(db)
+  requestedModel?: string
+): Promise<string> {
+  const providers = await listProviders(db)
   const provider = providers.find((entry) => entry.id === providerId)
   if (!provider || !provider.supportsModelOverride) return ''
 
   const normalizedRequested = requestedModel?.trim() || ''
   if (providerId === 'codex') {
-    if (normalizedRequested && !provider.models.includes(normalizedRequested)) {
-      return normalizedRequested
-    }
-    return provider.defaultModel || normalizedRequested || provider.models[0] || ''
+    // Codex may change its configured model between launches. Reading its config
+    // keeps that behavior without running every installed CLI's help command.
+    const runner = getProviderRunners().find((entry) => entry.id === providerId)!
+    const models = runner.discoverModels?.().models || provider.models
+    if (normalizedRequested && !models.includes(normalizedRequested)) return normalizedRequested
+    const defaultModel = getDefaultModel(db, { ...provider, models }, providers.find(entry => entry.isDefault)?.id || '')
+    return defaultModel || normalizedRequested || models[0] || ''
   }
 
   return normalizedRequested || provider.defaultModel || provider.models[0] || ''
 }
 
-export function listProviders(db: DatabaseService): ProviderRegistryEntry[] {
+export async function listProviders(db: DatabaseService): Promise<ProviderRegistryEntry[]> {
   const cached = readStoredRegistry(db)
   if (!cached || cached.providers.length !== getProviderRunners().length || getProviderRunners().some(runner => !cached.providers.some(provider => provider.id === runner.id))) {
     return refreshProviders(db)
@@ -65,9 +67,29 @@ export function listProviders(db: DatabaseService): ProviderRegistryEntry[] {
   return decorateProviders(db, cached.providers)
 }
 
-export function refreshProviders(db: DatabaseService): ProviderRegistryEntry[] {
+const pendingRefreshes = new WeakMap<DatabaseService, { result: Promise<ProviderRegistryEntry[]>; controller: AbortController }>()
+
+export function cancelProviderRefresh(db: DatabaseService): void {
+  pendingRefreshes.get(db)?.controller.abort()
+}
+
+export function refreshProviders(db: DatabaseService): Promise<ProviderRegistryEntry[]> {
+  const pending = pendingRefreshes.get(db)
+  if (pending) return pending.result
+  const controller = new AbortController()
+  const result = probeProviders(db, controller.signal).finally(() => pendingRefreshes.delete(db))
+  pendingRefreshes.set(db, { result, controller })
+  return result
+}
+
+async function probeProviders(db: DatabaseService, signal: AbortSignal): Promise<ProviderRegistryEntry[]> {
   const checkedAt = Math.floor(Date.now() / 1000)
-  const providers = getProviderRunners().map((runner) => probeRunner(runner, checkedAt))
+  const providers: StoredProviderEntry[] = []
+  // Probe one CLI at a time so startup doesn't launch several large runtimes at once.
+  for (const runner of getProviderRunners()) {
+    providers.push(await probeRunner(runner, checkedAt, signal))
+    signal.throwIfAborted()
+  }
   db.setSetting(PROVIDER_REGISTRY_KEY, JSON.stringify({
     providers,
     refreshedAt: checkedAt
@@ -137,15 +159,16 @@ function readStoredRegistry(db: DatabaseService): StoredProviderRegistry | null 
   }
 }
 
-function probeRunner(
+async function probeRunner(
   runner: ProviderRunner,
-  checkedAt: number
-): StoredProviderEntry {
+  checkedAt: number,
+  signal: AbortSignal
+): Promise<StoredProviderEntry> {
   let binaryPath = runner.id
-  let probe: ReturnType<typeof probeBinary>
+  let probe: Awaited<ReturnType<typeof probeProviderBinary>>
   try {
     binaryPath = runner.resolveBinary()
-    probe = probeBinary(binaryPath, runner)
+    probe = await probeProviderBinary(binaryPath, runner, signal)
   } catch (error) {
     probe = { detected: false, supportsModelFlag: false, error: error instanceof Error ? error.message : 'CLI detection failed.' }
   }
@@ -168,46 +191,6 @@ function probeRunner(
     models: dedupeModels(discoveredModels.models),
     usesFallbackModels: discoveredModels.usesFallback,
     lastCheckedAt: checkedAt
-  }
-}
-
-function probeBinary(binaryPath: string, runner: ProviderRunner): {
-  detected: boolean
-  error?: string
-  supportsModelFlag: boolean
-} {
-  const useShell = /\.cmd$|\.bat$/i.test(binaryPath)
-  const result = spawnSync(binaryPath, runner.probeArgs?.() || ['--help'], {
-    env: { ...process.env, ...runner.getEnv('provider-probe') },
-    encoding: 'utf8',
-    timeout: 4000,
-    windowsHide: true,
-    shell: useShell
-  })
-
-  const output = `${result.stdout || ''}\n${result.stderr || ''}`.trim()
-  if (!result.error && result.status === 0) runner.observeHelp?.(output)
-  const supportsModelFlag = /(^|\s)(-m,\s*)?--model\b/m.test(output)
-
-  if (result.error) {
-    return {
-      detected: false,
-      error: result.error.message,
-      supportsModelFlag
-    }
-  }
-
-  if (result.status === 0 || /usage:/i.test(output)) {
-    return {
-      detected: true,
-      supportsModelFlag
-    }
-  }
-
-  return {
-    detected: false,
-    error: output.split('\n')[0] || `Exited with status ${result.status}`,
-    supportsModelFlag
   }
 }
 

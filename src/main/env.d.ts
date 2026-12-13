@@ -9,6 +9,7 @@ declare module 'sql.js' {
   }
   interface Database {
     run(sql: string, params?: any[]): void
+    exec(sql: string): Array<{ columns: string[]; values: Array<Array<string | number | Uint8Array | null>> }>
     prepare(sql: string): Statement
     export(): Uint8Array
     close(): void

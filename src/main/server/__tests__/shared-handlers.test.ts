@@ -1,5 +1,31 @@
-import { describe, expect, it } from 'vitest'
-import { canRecoverSessionByCwd, getCodexRecoveryAnchor, getImportedCodexSessionState, persistCodexSessionIdentity, resolveCodexExitThreadIdentity, resolveCodexSubAgentRow, resolveSessionWorkingDirectory, selectCodexThreadForAnchor, selectStrictCodexThreadForAnchor } from '../../ipc/shared-handlers'
+import { DatabaseSync } from 'node:sqlite'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import path from 'node:path'
+import os from 'os'
+import { describe, expect, it, vi } from 'vitest'
+import { reconcileCodexSessions, canRecoverSessionByCwd, getCodexRecoveryAnchor, getImportedCodexSessionState, persistCodexSessionIdentity, resolveCodexExitThreadIdentity, resolveCodexSubAgentRow, resolveSessionWorkingDirectory, selectCodexThreadForAnchor, selectStrictCodexThreadForAnchor } from '../../ipc/shared-handlers'
+
+it('waits for terminal exit persistence before archiving and rejects overlapping restarts', async () => {
+  const { archiveSession, restartSession } = await import('../../ipc/shared-handlers')
+  const session = { id: 's', status: 'active', worktree_path: '/project' }
+  let finishExit!: () => void
+  const exit = new Promise<void>(resolve => { finishExit = resolve })
+  const services = {
+    pty: { killSessionAndWait: () => exit },
+    db: {
+      getSession: () => session,
+      getProject: () => ({ path: '/project' }),
+      updateSession: (_id: string, changes: object) => Object.assign(session, changes)
+    }
+  } as unknown as Parameters<typeof archiveSession>[0]
+  const archive = archiveSession(services, session.id)
+  await expect(restartSession(services, session.id)).rejects.toThrow('being archived')
+  expect(session.status).toBe('active')
+  session.status = 'idle'
+  finishExit()
+  await archive
+  expect(session.status).toBe('archived')
+})
 
 describe('Codex session recovery helpers', () => {
   it('prefers the thread closest to the session creation time', () => {
@@ -302,4 +328,37 @@ describe('Codex session recovery helpers', () => {
       depth: 1
     })
   })
+})
+
+it('reconciles shared directories from one session list and avoids rewriting identical recovery state', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'sorcerer-reconcile-'))
+  const homedir = vi.spyOn(os, 'homedir').mockReturnValue(home)
+  try {
+    const dir = path.join(home, '.codex')
+    await mkdir(dir)
+    const stateDb = new DatabaseSync(path.join(dir, 'state_5.sqlite'))
+    try {
+      stateDb.exec('CREATE TABLE threads (id TEXT PRIMARY KEY, cwd TEXT, created_at INTEGER, updated_at INTEGER, archived INTEGER, source TEXT)')
+      stateDb.prepare("INSERT INTO threads VALUES ('thread', ?, 100, 100, 0, 'cli')").run(home)
+    } finally { stateDb.close() }
+    const common = { worktree_path: home, provider: 'codex', status: 'idle', resume_status: 'degraded' }
+    const sessions = [
+      { ...common, id: 'valid', provider_session_id: 'thread' },
+      { ...common, id: 'missing', created_at: 900, provider_session_id: null }
+    ]
+    const listSessions = vi.fn(() => sessions)
+    const getSession = (id: string) => sessions.find(row => row.id === id)
+    const updateSession = vi.fn((id: string, updates: object) => Object.assign(getSession(id)!, updates))
+    const db = { listSessions, getSession, updateSession }
+    await reconcileCodexSessions(db as any)
+    expect(listSessions).toHaveBeenCalledTimes(1)
+    expect(getSession('valid')).toMatchObject({ resume_status: 'ready' })
+    expect(getSession('missing')).toMatchObject({ resume_reason: expect.stringContaining('shares a working directory') })
+    updateSession.mockClear()
+    await reconcileCodexSessions(db as any)
+    expect(updateSession).not.toHaveBeenCalled()
+  } finally {
+    homedir.mockRestore()
+    await rm(home, { recursive: true, force: true })
+  }
 })
