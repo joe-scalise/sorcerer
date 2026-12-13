@@ -131,7 +131,7 @@ function AgentCountdown({ agent, nowSeconds }: { agent: Agent; nowSeconds: numbe
 
 function AgentItem({ agent, staggerClass, nested = false, nowSeconds }: { agent: Agent; staggerClass?: string; nested?: boolean; nowSeconds: number }) {
   const { setActiveSession, activeSessionId, sessions } = useSessionStore()
-  const { openContextMenu, renamingId, setRenamingId, splitRoot, expandedSessions, toggleSession, poppedOutSessionIds, showProviderBadges } = useUIStore()
+  const { openContextMenu, renamingId, setRenamingId, splitRoot, expandedSessions, toggleSession, poppedOutSessionIds, sidebarCollapsed, showProviderBadges } = useUIStore()
   const { renameAgent } = useAgentStore()
   const isActive = activeSessionId === agent.id
   const itemRef = useRef<HTMLDivElement>(null)
@@ -170,10 +170,10 @@ function AgentItem({ agent, staggerClass, nested = false, nowSeconds }: { agent:
 
   // Scroll active agent into view
   useEffect(() => {
-    if (isActive && itemRef.current) {
+    if (isActive && !sidebarCollapsed && itemRef.current) {
       itemRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     }
-  }, [isActive])
+  }, [isActive, sidebarCollapsed])
 
   const commitRename = () => {
     const trimmed = renameValue.trim()
@@ -520,7 +520,9 @@ export function AgentTree() {
   useEffect(() => {
     const hasCountdowns = filteredAgents.some((agent) => agent.mission && agent.schedule_minutes > 0 && agent.status !== 'active')
     if (!hasCountdowns) return
-    const interval = setInterval(() => setNowSeconds(Math.floor(Date.now() / 1000)), 1000)
+    const interval = setInterval(() => {
+      if (!useUIStore.getState().sidebarCollapsed) setNowSeconds(Math.floor(Date.now() / 1000))
+    }, 1000)
     return () => clearInterval(interval)
   }, [filteredAgents])
 

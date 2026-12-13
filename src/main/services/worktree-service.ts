@@ -3,6 +3,42 @@ import path from 'path'
 import os from 'os'
 import fs from 'fs'
 
+interface SessionGitStatus {
+  dirty: boolean
+  modified: number
+  staged: number
+  untracked: number
+  ahead: number
+  behind: number
+  hasRemote: boolean
+  added: number
+  deleted: number
+}
+
+async function countUntrackedLines(filePath: string, buffer: Buffer): Promise<number> {
+  // O_NONBLOCK avoids waiting for a writer if an untracked link points to a FIFO.
+  const file = await fs.promises.open(filePath, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0))
+  try {
+    const stat = await file.stat()
+    if (!stat.isFile()) return 1
+    let remaining = stat.size
+    let lines = 0
+    while (remaining > 0) {
+      const { bytesRead } = await file.read(buffer, 0, Math.min(remaining, buffer.length))
+      if (!bytesRead) break
+      if (!lines) lines = 1
+      // UTF-8 encodes LF as one byte, including in CRLF split across chunks.
+      for (let i = 0; i < bytesRead; i++) {
+        if (buffer[i] === 10) lines++
+      }
+      remaining -= bytesRead
+    }
+    return lines
+  } finally {
+    await file.close()
+  }
+}
+
 /**
  * Safely remove a directory that may contain Windows reserved filenames (nul, con, aux, etc).
  * Node.js tooling (npm, esbuild, etc.) sometimes creates files named 'nul' on Windows, which
@@ -61,6 +97,7 @@ function cleanReservedFiles(dirPath: string): void {
 
 export class WorktreeService {
   private workspacesRoot: string
+  private pendingGitStatuses = new Map<string, Promise<SessionGitStatus | null>>()
 
   constructor() {
     this.workspacesRoot = path.join(os.homedir(), '.sorcerer', 'workspaces')
@@ -271,10 +308,16 @@ export class WorktreeService {
     }
   }
 
-  async getSessionGitStatus(worktreePath: string): Promise<{
-    dirty: boolean; modified: number; staged: number; untracked: number
-    ahead: number; behind: number; hasRemote: boolean; added: number; deleted: number
-  } | null> {
+  getSessionGitStatus(worktreePath: string): Promise<SessionGitStatus | null> {
+    const cwd = path.resolve(worktreePath)
+    const pending = this.pendingGitStatuses.get(cwd)
+    if (pending) return pending
+    const result = this.readGitStatus(cwd).finally(() => this.pendingGitStatuses.delete(cwd))
+    this.pendingGitStatuses.set(cwd, result)
+    return result
+  }
+
+  private async readGitStatus(worktreePath: string): Promise<SessionGitStatus | null> {
     try {
       const git: SimpleGit = simpleGit(worktreePath)
       const status = await git.status()
@@ -298,12 +341,14 @@ export class WorktreeService {
         deleted += rawDeleted === '-' ? 0 : parseInt(rawDeleted, 10) || 0
       }
 
-      for (const filePath of status.not_added) {
-        try {
-          const fileContent = fs.readFileSync(path.join(worktreePath, filePath), 'utf8')
-          added += fileContent.length === 0 ? 0 : fileContent.split(/\r?\n/).length
-        } catch {
-          added += 1
+      if (status.not_added.length) {
+        const buffer = Buffer.allocUnsafe(64 * 1024)
+        for (const filePath of status.not_added) {
+          try {
+            added += await countUntrackedLines(path.join(worktreePath, filePath), buffer)
+          } catch {
+            added += 1
+          }
         }
       }
 

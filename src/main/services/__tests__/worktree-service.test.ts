@@ -43,6 +43,23 @@ async function createChangedBranch() {
   return created
 }
 
+it('shares active status requests and counts untracked lines across chunks without caching later changes', async () => {
+  const contents = [
+    Buffer.alloc(0),
+    Buffer.from('standalone\rcarriage-return'),
+    Buffer.from('first\nsecond\n'),
+    Buffer.concat([Buffer.alloc(65535, 120), Buffer.from('\r\nthird\n')]),
+    Buffer.from([255, 0, 10, 255])
+  ]
+  contents.forEach((content, index) => fs.writeFileSync(path.join(project, `untracked-${index}`), content))
+  const expectedLines = contents.reduce((total, content) => total + (content.length ? content.toString('utf8').split(/\r?\n/).length : 0), 0)
+  const first = service.getSessionGitStatus(project)
+  expect(service.getSessionGitStatus(project + path.sep + '.')).toBe(first)
+  expect(await first).toMatchObject({ added: expectedLines, deleted: 0, untracked: contents.length })
+  fs.writeFileSync(path.join(project, 'untracked-0'), 'new\n')
+  expect(await service.getSessionGitStatus(project)).toMatchObject({ added: expectedLines + 2 })
+})
+
 describe('worktree data preservation', { timeout: 30_000 }, () => {
   it('refuses a colliding workspace name without deleting uncommitted files', async () => {
     const { worktreePath } = await service.create(project, 'existing')

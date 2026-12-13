@@ -151,7 +151,15 @@ body {
   z-index: 10;
   container-name: sidebar;
   container-type: inline-size;
-  transition: width 0.25s var(--ease-out), min-width 0.25s var(--ease-out);
+}
+
+.sidebar-content[hidden] {
+  display: none;
+}
+
+/* Displaying a hidden tree restarts CSS animations. Only stagger on startup. */
+.sidebar--settled [class*="stagger-"] {
+  animation: none;
 }
 
 .sidebar--collapsed {
