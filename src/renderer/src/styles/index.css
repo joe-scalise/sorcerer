@@ -287,15 +287,38 @@ body {
   background: var(--bg-active);
 }
 
-.action-btn--new-session {
-  flex: 1;
+.action-btn--create {
   min-width: 0;
-  justify-content: flex-start;
+  padding-inline: 3px;
+  gap: 4px;
 }
 
-.action-btn--new-session span {
+.action-btn--create:hover,
+.action-btn--create:active {
+  background: transparent;
+}
+
+.action-btn--create span {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.action-btn--project {
+  min-width: 32px;
+  margin-right: auto;
+}
+
+/* Reserve room for search and the optional agent button. */
+@container sidebar (max-width: 290px) {
+  .action-btn--project:nth-last-child(3) span {
+    display: none;
+  }
+}
+
+@container sidebar (max-width: 254px) {
+  .action-btn--project span {
+    display: none;
+  }
 }
 
 @container sidebar (max-width: 220px) {
@@ -303,9 +326,12 @@ body {
     padding-inline: 8px;
   }
 
-  .action-btn--new-session {
-    padding-inline: 6px;
-    gap: 6px;
+  .action-btn--create:nth-last-child(4) {
+    width: 32px;
+  }
+
+  .action-btn--create:nth-last-child(4) span {
+    display: none;
   }
 }
 
