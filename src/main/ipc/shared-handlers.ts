@@ -2702,7 +2702,7 @@ export function setSetting(
 export function listProviders(
   { db }: HandlerServices
 ): Promise<any[]> {
-  return listProviderRegistry(db)
+  return listProviderRegistry(db, true)
 }
 
 export function refreshProviders(

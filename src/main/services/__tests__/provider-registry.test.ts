@@ -34,7 +34,11 @@ it('shares a cold scan and launches repeated Codex sessions from the cache', asy
   const [providers, listed] = await Promise.all([refresh, listProviders(db)])
   expect(listed).toEqual(providers)
   expect(execFile).toHaveBeenCalledTimes(providers.length)
+  const codex = providers.find(provider => provider.id === 'codex')!
+  codex.models = ['new', 'alternate']
+  settings.set('providerRegistry', JSON.stringify({ providers }))
   settings.set('defaultModel.codex', 'saved-codex-model')
+  expect(await resolveLaunchModel(db, 'codex', 'alternate')).toBe('alternate')
   expect(await resolveLaunchModel(db, 'codex')).toBe('saved-codex-model')
   expect(await resolveLaunchModel(db, 'codex', 'my-custom-model')).toBe('my-custom-model')
   expect(execFile).toHaveBeenCalledTimes(providers.length)
@@ -47,4 +51,29 @@ it('discards a cancelled startup scan and permits a fresh attempt', async () => 
   expect(settings.has('providerRegistry')).toBe(false)
   expect(execFile).toHaveBeenCalledTimes(1)
   expect(await refreshProviders(db)).toHaveLength(5)
+})
+
+it('makes detected providers available while waiting for an advertised model command', async () => {
+  let finish!: () => void
+  execFile.mockImplementation((_command, args, _options, cb) => {
+    if (args[0] === '--list-models') {
+      finish = () => cb(null, 'auto (Auto)\ngemini-new (New)\ngemini-new (New)', '')
+    } else {
+      setImmediate(() => cb(null, "Usage: cli --model <model> --list-models 'auto' to let Copilot pick", ''))
+    }
+    return { stdin: null }
+  })
+  try {
+    const refresh = refreshProviders(db)
+    const initial = await listProviders(db)
+    expect(initial.find(p => p.id === 'gemini')?.models).toEqual(['auto'])
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+    finish()
+    const providers = await refresh
+    expect(providers.find(p => p.id === 'gemini')).toMatchObject({ models: ['auto', 'gemini-new'], defaultModel: 'auto', usesFallbackModels: false })
+    expect(providers.find(p => p.id === 'copilot')?.defaultModel).toBe('auto')
+    expect(await listProviders(db)).toEqual(providers)
+  } finally {
+    execFile.mockReset()
+  }
 })

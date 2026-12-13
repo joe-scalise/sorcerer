@@ -19,7 +19,7 @@ export function NewSessionDialog() {
   const [bypassPermissions, setBypassPermissions] = useState(true)
   const [remoteControl, setRemoteControl] = useState(false)
   const [provider, setProvider] = useState('')
-  const [model, setModel] = useState('')
+  const [modelOverride, setModel] = useState<string | null>(null)
   const [customModel, setCustomModel] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [gitError, setGitError] = useState<string | null>(null)
@@ -29,13 +29,16 @@ export function NewSessionDialog() {
   const open = activeDialog === 'new-session'
   const selectedProvider = getProvider(provider) || defaultProvider
 
+  // A background provider refresh may complete while the dialog is open.
+  // Follow its recommendation until the user makes a choice.
+  const model = modelOverride ?? selectedProvider?.defaultModel ?? ''
+
   const effectiveProjectId = dialogTargetId || projectId
   const project = projects.find((p) => p.id === effectiveProjectId)
 
   useEffect(() => {
     if (!open || providersLoading || provider || !defaultProvider) return
     setProvider(defaultProvider.id)
-    setModel(defaultProvider.supportsModelOverride ? defaultProvider.defaultModel || defaultProvider.models[0] || '' : '')
   }, [open, providersLoading, provider, defaultProvider])
 
   useEffect(() => {
@@ -64,7 +67,6 @@ export function NewSessionDialog() {
 
   const isGitProject = gitInfo?.hasGit && gitInfo?.hasCommits
   const isEmptyGit = gitInfo?.hasGit && !gitInfo?.hasCommits
-  const hasSuggestedModels = (selectedProvider?.models.length || 0) > 0
   const isCustomModel = customModel || (!!selectedProvider?.supportsModelOverride && !!model && !selectedProvider.models.includes(model))
   const canSubmit = !!project && !!gitInfo && !!name.trim() && !!selectedProvider && detectedProviders.length > 0 && !submitting
   const bypassHint =
@@ -83,7 +85,7 @@ export function NewSessionDialog() {
     setBypassPermissions(true)
     setRemoteControl(false)
     setProvider('')
-    setModel('')
+    setModel(null)
     setCustomModel(false)
     setError(null)
     setGitError(null)
@@ -162,7 +164,7 @@ export function NewSessionDialog() {
                 const nextProvider = getProvider(nextValue)
                 setProvider(nextValue)
                 setCustomModel(false)
-                setModel(nextProvider?.supportsModelOverride ? nextProvider.defaultModel || nextProvider.models[0] || '' : '')
+                setModel(null)
                 if (!nextProvider?.supportsRemoteControl) setRemoteControl(false)
               }}
               disabled={providersLoading || detectedProviders.length === 0}
@@ -174,44 +176,34 @@ export function NewSessionDialog() {
           </DialogField>
           {selectedProvider?.supportsModelOverride && (
             <DialogField label="Model" style={{ flex: 1 }}>
-              {hasSuggestedModels ? (
-                <>
-                  <DialogSelect
-                    value={isCustomModel ? '__custom__' : model}
-                    onChange={(nextValue) => {
-                      if (nextValue === '__custom__') {
-                        setCustomModel(true)
-                        if (!isCustomModel) setModel('')
-                        return
-                      }
-                      setCustomModel(false)
-                      setModel(nextValue)
-                    }}
-                    options={[
-                      ...selectedProvider.models.map((modelName) => ({
-                        value: modelName,
-                        label: modelName
-                      })),
-                      { value: '__custom__', label: 'Custom…' }
-                    ]}
-                  />
-                  {(isCustomModel || model === '') && (
-                    <input
-                      className="dialog-input"
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                      placeholder="Enter custom model"
-                      aria-label="Custom model"
-                      style={{ marginTop: 8 }}
-                    />
-                  )}
-                </>
-              ) : (
+              <DialogSelect
+                value={isCustomModel ? '__custom__' : model}
+                onChange={(nextValue) => {
+                  if (nextValue === '__custom__') {
+                    setCustomModel(true)
+                    if (!isCustomModel) setModel('')
+                    return
+                  }
+                  setCustomModel(false)
+                  setModel(nextValue)
+                }}
+                options={[
+                  ...(!selectedProvider.defaultModel ? [{ value: '', label: 'Automatic (CLI default)' }] : []),
+                  ...selectedProvider.models.map((modelName) => ({
+                    value: modelName,
+                    label: modelName === 'auto' ? 'Auto' : modelName
+                  })),
+                  { value: '__custom__', label: 'Custom…' }
+                ]}
+              />
+              {isCustomModel && (
                 <input
                   className="dialog-input"
                   value={model}
                   onChange={(e) => setModel(e.target.value)}
-                  placeholder="Enter model"
+                  placeholder="Enter custom model"
+                  aria-label="Custom model"
+                  style={{ marginTop: 8 }}
                 />
               )}
             </DialogField>

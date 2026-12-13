@@ -1,3 +1,4 @@
+import { cliModels, localModels } from './provider-models'
 import { probeProviderBinary } from './provider-probe'
 import { DatabaseService } from './database-service'
 import { getProviderRunners, type ProviderRunner } from './provider-runners'
@@ -46,28 +47,32 @@ export async function resolveLaunchModel(
   if (!provider || !provider.supportsModelOverride) return ''
 
   const normalizedRequested = requestedModel?.trim() || ''
-  if (providerId === 'codex') {
-    // Codex may change its configured model between launches. Reading its config
-    // keeps that behavior without running every installed CLI's help command.
-    const runner = getProviderRunners().find((entry) => entry.id === providerId)!
-    const models = runner.discoverModels?.().models || provider.models
-    if (normalizedRequested && !models.includes(normalizedRequested)) return normalizedRequested
-    const defaultModel = getDefaultModel(db, { ...provider, models }, providers.find(entry => entry.isDefault)?.id || '')
-    return defaultModel || normalizedRequested || models[0] || ''
-  }
-
-  return normalizedRequested || provider.defaultModel || provider.models[0] || ''
+  return normalizedRequested || provider.defaultModel || ''
 }
 
-export async function listProviders(db: DatabaseService): Promise<ProviderRegistryEntry[]> {
+export async function listProviders(db: DatabaseService, readLocalCatalogs = false): Promise<ProviderRegistryEntry[]> {
   const cached = readStoredRegistry(db)
   if (!cached || cached.providers.length !== getProviderRunners().length || getProviderRunners().some(runner => !cached.providers.some(provider => provider.id === runner.id))) {
-    return refreshProviders(db)
+    return pendingRefreshes.get(db)?.detected ?? refreshProviders(db)
+  }
+  if (readLocalCatalogs) {
+    // Refresh file-backed catalogs when a picker opens, even during a long
+    // running app session. Keep this I/O off the session restoration path.
+    await Promise.all(cached.providers.map(async provider => {
+      if (!provider.supportsModelOverride || !['codex', 'claude'].includes(provider.id)) return
+      const models = await localModels(provider.id)
+      provider.models = dedupeModels(models)
+      provider.usesFallbackModels = false
+    }))
   }
   return decorateProviders(db, cached.providers)
 }
 
-const pendingRefreshes = new WeakMap<DatabaseService, { result: Promise<ProviderRegistryEntry[]>; controller: AbortController }>()
+const pendingRefreshes = new WeakMap<DatabaseService, {
+  detected: Promise<ProviderRegistryEntry[]>
+  result: Promise<ProviderRegistryEntry[]>
+  controller: AbortController
+}>()
 
 export function cancelProviderRefresh(db: DatabaseService): void {
   pendingRefreshes.get(db)?.controller.abort()
@@ -77,23 +82,42 @@ export function refreshProviders(db: DatabaseService): Promise<ProviderRegistryE
   const pending = pendingRefreshes.get(db)
   if (pending) return pending.result
   const controller = new AbortController()
-  const result = probeProviders(db, controller.signal).finally(() => pendingRefreshes.delete(db))
-  pendingRefreshes.set(db, { result, controller })
+  const help = new Map<string, string>()
+  const detected = probeProviders(db, controller.signal, help)
+  // Cold callers can use the detected providers before the slower model-list
+  // commands finish. Startup broadcasts providers:updated after the full scan.
+  const result = detected.then(async providers => {
+    const entries: StoredProviderEntry[] = []
+    for (const { defaultModel, isDefault, ...provider } of providers) {
+      if (provider.supportsModelOverride && provider.binaryPath) {
+        const models = await cliModels(provider.id, provider.binaryPath, help.get(provider.id) || '', controller.signal).catch(() => [])
+        controller.signal.throwIfAborted()
+        if (models.length) {
+          provider.models = dedupeModels(models)
+          provider.usesFallbackModels = false
+        }
+      }
+      entries.push(provider)
+    }
+    controller.signal.throwIfAborted()
+    db.setSetting(PROVIDER_REGISTRY_KEY, JSON.stringify({
+      providers: entries,
+      refreshedAt: Math.floor(Date.now() / 1000)
+    } satisfies StoredProviderRegistry))
+    return decorateProviders(db, entries)
+  }).finally(() => pendingRefreshes.delete(db))
+  pendingRefreshes.set(db, { detected, result, controller })
   return result
 }
 
-async function probeProviders(db: DatabaseService, signal: AbortSignal): Promise<ProviderRegistryEntry[]> {
+async function probeProviders(db: DatabaseService, signal: AbortSignal, help: Map<string, string>): Promise<ProviderRegistryEntry[]> {
   const checkedAt = Math.floor(Date.now() / 1000)
   const providers: StoredProviderEntry[] = []
   // Probe one CLI at a time so startup doesn't launch several large runtimes at once.
   for (const runner of getProviderRunners()) {
-    providers.push(await probeRunner(runner, checkedAt, signal))
+    providers.push(await probeRunner(runner, checkedAt, signal, help))
     signal.throwIfAborted()
   }
-  db.setSetting(PROVIDER_REGISTRY_KEY, JSON.stringify({
-    providers,
-    refreshedAt: checkedAt
-  } satisfies StoredProviderRegistry))
   return decorateProviders(db, providers)
 }
 
@@ -135,8 +159,12 @@ function getDefaultModel(
   const keyedValue = db.getSetting(getDefaultModelSettingKey(provider.id))
   if (keyedValue) return keyedValue
 
+  if (getProviderRunners().find(runner => runner.id === provider.id)?.usesCliModelDefault) {
+    return provider.models.includes('auto') ? 'auto' : ''
+  }
+
   const legacyValue = db.getSetting(LEGACY_DEFAULT_MODEL_KEY)
-  if (legacyValue && provider.id === defaultProviderId && !getProviderRunners().find(runner => runner.id === provider.id)?.usesCliModelDefault) {
+  if (keyedValue === undefined && legacyValue && provider.id === defaultProviderId) {
     return legacyValue
   }
 
@@ -162,7 +190,8 @@ function readStoredRegistry(db: DatabaseService): StoredProviderRegistry | null 
 async function probeRunner(
   runner: ProviderRunner,
   checkedAt: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  help: Map<string, string>
 ): Promise<StoredProviderEntry> {
   let binaryPath = runner.id
   let probe: Awaited<ReturnType<typeof probeProviderBinary>>
@@ -172,10 +201,10 @@ async function probeRunner(
   } catch (error) {
     probe = { detected: false, supportsModelFlag: false, error: error instanceof Error ? error.message : 'CLI detection failed.' }
   }
-  const discoveredModels = runner.discoverModels?.() || {
-    models: runner.fallbackModels,
-    usesFallback: true
-  }
+  if (probe.help) help.set(runner.id, probe.help)
+  const models = probe.detected && probe.supportsModelFlag
+    ? await localModels(runner.id, probe.help).catch(() => [])
+    : []
 
   return {
     id: runner.id,
@@ -188,8 +217,8 @@ async function probeRunner(
     supportsModelOverride: runner.capabilities.supportsModelOverride && probe.supportsModelFlag,
     supportsRemoteControl: runner.capabilities.supportsRemoteControl,
     supportsSystemPrompt: runner.capabilities.supportsSystemPrompt,
-    models: dedupeModels(discoveredModels.models),
-    usesFallbackModels: discoveredModels.usesFallback,
+    models: dedupeModels(models.length ? models : runner.fallbackModels),
+    usesFallbackModels: !models.length && runner.fallbackModels.length > 0,
     lastCheckedAt: checkedAt
   }
 }
