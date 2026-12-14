@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { readWorktreeStatus, useProjectActivity } from '../hooks/useProjectActivity'
 import { getApi } from '../api/client'
 import { shareResumeChecks, forgetResumeChecks } from '../stores/useResumeChecks'
@@ -302,7 +302,12 @@ function ProviderSubAgentItem({
   )
 }
 
-function SessionItem({
+// Keep absent children referentially stable so a selection change only
+// renders the old and new session rows.
+const noTerminals: Session[] = []
+const noSubAgents: ProviderSubAgent[] = []
+
+const SessionItem = memo(function SessionItem({
   session,
   childQTs,
   providerSubAgents,
@@ -321,12 +326,18 @@ function SessionItem({
   resumeHealth: SessionResumeHealth | null
   visible: boolean
 }) {
-  const { setActiveSession, activeSessionId } = useSessionStore()
-  const { expandedSessions, toggleSession, openContextMenu, renamingId, setRenamingId, splitRoot, remoteSessionIds, poppedOutSessionIds, sidebarCollapsed, showProviderBadges, setSidebarSelection } = useUIStore()
-  const { projects } = useProjectStore()
+  const { setActiveSession } = useSessionStore.getState()
+  const activeSessionId = useSessionStore(s => childQTs.length ? s.activeSessionId : null)
+  const { toggleSession, openContextMenu, setRenamingId, setSidebarSelection } = useUIStore.getState()
+  const isExpanded = useUIStore(s => s.expandedSessions.has(session.id))
+  const renamingId = useUIStore(s => s.renamingId === session.id ? session.id : null)
+  const splitRoot = useUIStore(s => s.splitRoot)
+  const remote = useUIStore(s => s.remoteSessionIds.has(session.id))
+  const popped = useUIStore(s => s.poppedOutSessionIds.has(session.id))
+  const sidebarCollapsed = useUIStore(s => isActive && s.sidebarCollapsed)
+  const showProviderBadges = useUIStore(s => s.showProviderBadges)
+  const project = useProjectStore(s => s.projects.find(p => p.id === projectId))
   const { teams, tasksByTeam } = useTeamStore()
-  const isExpanded = expandedSessions.has(session.id)
-  const project = projects.find((p) => p.id === projectId)
   const isMainRepo = project && session.worktree_path === project.path
   const isWorktree = !isMainRepo && !!session.branch && session.type !== 'quick-terminal'
   const itemRef = useRef<HTMLDivElement>(null)
@@ -543,7 +554,7 @@ function SessionItem({
                   </Tooltip>
                 )}
                 {hasSavedNotes && <NotesIcon className="tree-icon tree-notes-indicator" />}
-                {remoteSessionIds.has(session.id) && (
+                {remote && (
                   <WifiIcon className="tree-icon tree-remote-indicator" />
                 )}
               </div>
@@ -555,7 +566,7 @@ function SessionItem({
             <button className="tree-item-actions" aria-label={`Actions for session ${session.name}`} onClick={handleMoreClick}>
               <MoreHorizontalIcon />
             </button>
-            <StatusDot status={poppedOutSessionIds.has(session.id) && session.status === 'active' ? 'popped-out' : session.status} />
+            <StatusDot status={popped && session.status === 'active' ? 'popped-out' : session.status} />
             {hasChildren && (
               <ChevronIcon
                 className={`tree-chevron ${isExpanded ? 'tree-chevron--open' : ''}`}
@@ -612,7 +623,7 @@ function SessionItem({
       )}
     </div>
   )
-}
+})
 
 function ProjectItem({
   project,
@@ -820,8 +831,8 @@ function ProjectItem({
               <SessionItem
                 key={session.id}
                 session={session}
-                childQTs={childQTMap.get(session.id) || []}
-                providerSubAgents={providerSubAgentsBySession[session.id] || []}
+                childQTs={childQTMap.get(session.id) || noTerminals}
+                providerSubAgents={providerSubAgentsBySession[session.id] || noSubAgents}
                 isActive={session.id === activeSessionId}
                 staggerClass={`stagger-${Math.min(i + 6, 10)}`}
                 projectId={project.id}
@@ -838,8 +849,8 @@ function ProjectItem({
                   <SessionItem
                     key={session.id}
                     session={session}
-                    childQTs={[]}
-                    providerSubAgents={[]}
+                    childQTs={noTerminals}
+                    providerSubAgents={noSubAgents}
                     isActive={session.id === activeSessionId}
                     staggerClass={`stagger-${Math.min(i + 8, 10)}`}
                     projectId={project.id}

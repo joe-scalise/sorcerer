@@ -118,7 +118,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss }: { 
         </select>
         <label className="workspace-filter">
           <SearchIcon />
-          <input type="search" aria-label="Filter sessions" placeholder="Filter sessions" value={query} onChange={e => setQuery(e.target.value)} />
+          <input type="search" aria-label="Filter sessions" placeholder="Filter" value={query} onChange={e => setQuery(e.target.value)} />
         </label>
         {(canPair || pairing) && <button className="workspace-action" aria-pressed={pairing} onClick={() => setPair(pairing ? null : [])}>
           <SplitHorizontalIcon />{pairing ? 'Cancel' : 'Pair sessions'}

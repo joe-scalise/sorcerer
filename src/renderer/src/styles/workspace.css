@@ -153,6 +153,11 @@
 .workspace-row[data-state=review] :is(.workspace-glyph, .workspace-state strong) { color: var(--accent); }
 
 @container (max-width: 530px) {
+  .workspace-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .workspace-controls select { width: 100%; }
+  .workspace-controls .workspace-filter { min-width: 0; }
+  .workspace-controls .workspace-action { flex: 1; justify-content: center; white-space: nowrap; }
+  .workspace-heading kbd { display: none; }
   .workspace button.workspace-row { grid-template-columns: 18px minmax(0, 1fr) auto; gap: 7px; }
   .workspace-row .workspace-provider { display: none; }
   .workspace-filters button { padding-inline: 6px; }
@@ -161,7 +166,7 @@
 @container (max-width: 345px) {
   .workspace-row .workspace-state span { display: none; }
   .workspace-state { min-width: 0; }
-  .workspace-heading kbd { display: none; }
+  .workspace-controls { grid-template-columns: 1fr; }
 }
 
 .workspace-filter {
