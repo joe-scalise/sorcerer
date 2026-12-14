@@ -185,10 +185,11 @@ export function ImportSessionsDialog() {
         return
       }
 
-      addToast(
-        importedSessions.length === 1 ? 'Imported 1 external session' : `Imported ${importedSessions.length} external sessions`,
-        'success'
-      )
+      if (importedSessions.length < selectedIds.length) {
+        addToast(`Imported ${importedSessions.length} of ${selectedIds.length} sessions. Check the remaining folders and scan again.`, 'info')
+      } else {
+        addToast(importedSessions.length === 1 ? 'Imported 1 external session' : `Imported ${importedSessions.length} external sessions`, 'success')
+      }
       closeDialog()
     } catch (error: any) {
       addToast(error?.message || 'Failed to import selected sessions', 'error')

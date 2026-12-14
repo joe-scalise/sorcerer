@@ -3,7 +3,6 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ActionBar } from '../ActionBar'
-import { SearchBar } from '../SearchBar'
 import { useUIStore } from '../../stores/useUIStore'
 import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts'
 
@@ -40,7 +39,7 @@ function Header() {
   useKeyboardShortcuts()
   const { sidebarHidden, sidebarCollapsed } = useUIStore()
   if (sidebarHidden) return null
-  return <><ActionBar collapsed={sidebarCollapsed} />{!sidebarCollapsed && <SearchBar />}</>
+  return <ActionBar collapsed={sidebarCollapsed} />
 }
 function key(target: HTMLElement, key: string, ctrlKey = false) {
   act(() => target.dispatchEvent(new KeyboardEvent('keydown', { key, ctrlKey, bubbles: true, cancelable: true })))
@@ -71,9 +70,10 @@ afterEach(() => {
 describe('sidebar search', () => {
   it('starts compact and reveals a focused field from the search action', () => {
     expect(host.querySelector('input')).toBeNull()
-    act(() => host.querySelector<HTMLButtonElement>('[aria-label="Search"]')!.click())
+    act(() => host.querySelector<HTMLButtonElement>('[aria-label^="Quick switch"]')!.click())
     expect(document.activeElement).toBe(host.querySelector('input'))
-    expect(host.querySelector('[aria-label="Search"]')?.getAttribute('aria-expanded')).toBe('true')
+    expect(host.querySelector('.sidebar-search-toggle')).toBeNull()
+    expect(host.querySelector('[role="combobox"]')?.getAttribute('aria-expanded')).toBe('false')
   })
 
   it.each(['collapsed', 'hidden'])('Ctrl+K reveals and focuses search from a %s sidebar', (mode) => {
@@ -102,7 +102,7 @@ describe('sidebar search', () => {
     expect(document.activeElement).toBe(host.querySelector('input'))
     key(host.querySelector('input')!, 'Escape')
     expect(host.querySelector('input')).toBeNull()
-    expect(document.activeElement).toBe(host.querySelector('[aria-label="Search"]'))
+    expect(document.activeElement).toBe(host.querySelector('.sidebar-search-toggle'))
     expect(mocks.deleteSession).not.toHaveBeenCalled()
   })
 
@@ -122,7 +122,7 @@ describe('sidebar search', () => {
     expect(host.querySelector('input')?.value).toBe('')
     act(() => host.querySelector<HTMLButtonElement>('[aria-label="Close search"]')!.click())
     expect(host.querySelector('input')).toBeNull()
-    expect(document.activeElement).toBe(host.querySelector('[aria-label="Search"]'))
+    expect(document.activeElement).toBe(host.querySelector('.sidebar-search-toggle'))
   })
 })
 
@@ -253,6 +253,17 @@ describe('workspace switcher', () => {
     host.append(terminal)
     key(terminal, 'k', true)
     expect(document.activeElement).toBe(input())
+    expect(consume).not.toHaveBeenCalled()
+  })
+
+  it.each([['n', 'new-session'], ['p', 'add-project']])('opens Ctrl+%s before xterm can send a control character', (shortcut, dialog) => {
+    const terminal = document.createElement('textarea')
+    terminal.className = 'xterm'
+    const consume = vi.fn()
+    terminal.addEventListener('keydown', consume)
+    host.append(terminal)
+    key(terminal, shortcut, true)
+    expect(useUIStore.getState().activeDialog).toBe(dialog)
     expect(consume).not.toHaveBeenCalled()
   })
 })

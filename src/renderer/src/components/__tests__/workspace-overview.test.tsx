@@ -33,7 +33,7 @@ beforeEach(() => {
     item('Old', { status: 'archived' }), item('Gone', { status: 'deleted' })
   ], activeSessionId: null })
   useResumeChecks.setState({}, true)
-  useUIStore.setState({ splitRoot: null, focusedPanelId: null, activeDialog: null, poppedOutSessionIds: new Set() })
+  useUIStore.setState({ splitRoot: null, focusedPanelId: null, activeDialog: null, poppedOutSessionIds: new Set(), sidebarCollapsed: false, sidebarHidden: false })
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -42,6 +42,15 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+})
+
+it('shows a Quick switch shortcut in Workspace only when its sidebar field is hidden', () => {
+  act(() => root.render(<WorkspaceOverview />))
+  expect(button('Quick switch')).toBeUndefined()
+  act(() => useUIStore.setState({ sidebarCollapsed: true }))
+  expect(button('Quick switch')).toBeTruthy()
+  act(() => useUIStore.setState({ sidebarCollapsed: false, sidebarHidden: true }))
+  expect(button('Quick switch')).toBeTruthy()
 })
 
 it('uses live warnings, idle exit codes and explicit running state without inspecting terminal output', () => {

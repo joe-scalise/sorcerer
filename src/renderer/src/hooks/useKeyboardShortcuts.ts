@@ -147,12 +147,6 @@ export function useKeyboardShortcuts() {
         searchInput?.focus()
       }
 
-      // Ctrl+N — new session
-      if (e.ctrlKey && e.key === 'n') {
-        e.preventDefault()
-        openDialog('new-session')
-      }
-
       // Ctrl+B — cycle sidebar (expanded → collapsed → hidden → expanded)
       if (e.ctrlKey && e.key === 'b') {
         e.preventDefault()
@@ -162,7 +156,7 @@ export function useKeyboardShortcuts() {
       const dialog = sidebarDialogShortcut(e)
       if (dialog) {
         e.preventDefault()
-        openDialog(dialog)
+        openDialog(dialog === 'new-session' && !useProjectStore.getState().projects.length ? 'add-project' : dialog)
       }
 
       // Ctrl+Shift+N — toggle Quick Notes overlay
@@ -224,7 +218,6 @@ export function useKeyboardShortcuts() {
             searchInput?.focus()
           } else {
             closeSearch()
-            document.querySelector<HTMLButtonElement>('.sidebar-search-toggle')?.focus()
             focusActiveTerminal()
           }
         } else {
@@ -244,16 +237,18 @@ export function useKeyboardShortcuts() {
       }
     }
 
-    // Ctrl+K must reach the workspace before xterm consumes it as terminal input.
-    const captureSearch = (event: KeyboardEvent) => {
-      if (event.key !== 'k' || !event.ctrlKey || !(event.target instanceof Element) || !event.target.closest('.xterm')) return
+    // Handle workspace shortcuts before xterm converts them into terminal input.
+    // This listener lives only in windows that can actually open the dialogs.
+    const captureShortcut = (event: KeyboardEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.xterm')) return
+      if (!(event.key === 'k' && event.ctrlKey) && !sidebarDialogShortcut(event)) return
       handler(event)
       if (event.defaultPrevented) event.stopPropagation()
     }
-    window.addEventListener('keydown', captureSearch, true)
+    window.addEventListener('keydown', captureShortcut, true)
     window.addEventListener('keydown', handler)
     return () => {
-      window.removeEventListener('keydown', captureSearch, true)
+      window.removeEventListener('keydown', captureShortcut, true)
       window.removeEventListener('keydown', handler)
     }
   }, [openDialog, activeDialog])

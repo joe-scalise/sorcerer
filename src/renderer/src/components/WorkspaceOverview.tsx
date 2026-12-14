@@ -56,6 +56,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss }: { 
   const checks = useResumeChecks()
   const [query, setQuery] = useState('')
   const openDialog = useUIStore(s => s.openDialog)
+  const showQuickSwitch = useUIStore(s => s.sidebarCollapsed || s.sidebarHidden)
   const popped = useUIStore(s => s.poppedOutSessionIds)
   const split = useUIStore(s => s.splitRoot)
   const [filter, setFilter] = useState<typeof filters[number]>('All')
@@ -106,10 +107,10 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss }: { 
     <div className="workspace-inner">
       {!dismiss && <header className="workspace-heading">
         <BranchMark /><h1>Workspace</h1>
-        <button className="workspace-action" onClick={() => {
+        {showQuickSwitch && <button className="workspace-action" onClick={() => {
           useUIStore.getState().openSearch()
           document.querySelector<HTMLInputElement>('.search-input')?.focus()
-        }}>Quick switch <kbd>Ctrl K</kbd></button>
+        }}>Quick switch <kbd>Ctrl K</kbd></button>}
       </header>}
       <div className="workspace-controls">
         <select aria-label="Filter by project" value={scope} onChange={e => setProject(e.target.value)}>

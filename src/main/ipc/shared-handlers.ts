@@ -1,6 +1,8 @@
 import { MAX_RESUME_HEALTH_BATCH, type SessionResumeHealth } from '../../shared/resume-health'
 import { getFeatureFlags, requireStandaloneAgents } from '../services/features'
 import { v4 as uuidv4 } from 'uuid'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
@@ -1101,6 +1103,13 @@ export async function scanImportableSessions(
 ): Promise<ExternalSessionImportCandidate[]> {
   const projects = db.listProjects()
   const targetProject = projectId ? db.getProject(projectId) : null
+  const targetPath = targetProject ? projectPathKey(targetProject.path) : null
+  const transcriptProjects = targetProject ? [targetProject] : projects
+  const projectsByPath = new Map<string, { id: string; path: string; name: string }>()
+  for (const project of transcriptProjects) {
+    const key = projectPathKey(project.path)
+    if (!projectsByPath.has(key)) projectsByPath.set(key, project)
+  }
   const existingSessions = db.listSessions().filter((session: any) => session.status !== 'deleted')
   const existingClaudeIds = new Set(
     existingSessions
@@ -1115,14 +1124,25 @@ export async function scanImportableSessions(
 
   const candidates: ExternalSessionImportCandidate[] = []
   const seenCandidateIds = new Set<string>()
+  // Provider histories can contain many conversations in the same folder.
+  // Cache only for this scan. The folder may change before the user imports.
+  const directories = new Map<string, boolean>()
+  const importDirectoryKey = async (cwd: string) => {
+    if (!cwd?.trim()) return null
+    const key = projectPathKey(cwd)
+    if (targetPath && targetPath !== key) return null
+    if (!directories.has(key)) directories.set(key, (await statProjectPath(cwd))?.isDirectory() ?? false)
+    return directories.get(key) ? key : null
+  }
 
   for (const runner of getProviderRunners()) {
     if (!runner.sessionBackend) continue
     const linked = new Set(existingSessions.filter((session: any) => session.provider === runner.id).map((session: any) => session.provider_session_id))
     for (const entry of runner.sessionBackend.discover()) {
-      if (linked.has(entry.id) || !fs.existsSync(entry.cwd)) continue
-      if (targetProject && normalizeComparablePath(targetProject.path as string) !== normalizeComparablePath(entry.cwd)) continue
-      const project = projects.find((item: any) => normalizeComparablePath(item.path) === normalizeComparablePath(entry.cwd))
+      if (linked.has(entry.id)) continue
+      const key = await importDirectoryKey(entry.cwd)
+      if (!key) continue
+      const project = projectsByPath.get(key)
       candidates.push({
         id: `${runner.id}:${entry.id}`, provider: runner.id, providerSessionId: entry.id,
         title: entry.title, cwd: entry.cwd, createdAt: entry.createdAt, updatedAt: entry.updatedAt,
@@ -1135,7 +1155,7 @@ export async function scanImportableSessions(
 
   const claudeTranscriptSessionsByCwd = new Map<string, ReturnType<typeof readClaudeTranscriptSessions>>()
   const getClaudeTranscriptSessions = (cwd: string) => {
-    const normalizedCwd = normalizeComparablePath(cwd)
+    const normalizedCwd = projectPathKey(cwd)
     const existing = claudeTranscriptSessionsByCwd.get(normalizedCwd)
     if (existing) return existing
     const sessions = readClaudeTranscriptSessions(cwd)
@@ -1145,11 +1165,10 @@ export async function scanImportableSessions(
 
   for (const runtimeSession of readClaudeRuntimeSessions()) {
     const cwd = String(runtimeSession.cwd)
-    if (!fs.existsSync(cwd)) continue
     if (existingClaudeIds.has(runtimeSession.sessionId)) continue
-    if (targetProject && normalizeComparablePath(targetProject.path as string) !== normalizeComparablePath(cwd)) continue
-
-    const project = projects.find((entry: any) => normalizeComparablePath(entry.path as string) === normalizeComparablePath(cwd))
+    const key = await importDirectoryKey(cwd)
+    if (!key) continue
+    const project = projectsByPath.get(key)
     const branch = await detectBranchForPath(cwd)
     const transcriptTitle =
       getClaudeTranscriptSessions(cwd).find((entry) => entry.sessionId === runtimeSession.sessionId)?.title || ''
@@ -1173,10 +1192,9 @@ export async function scanImportableSessions(
     seenCandidateIds.add(candidateId)
   }
 
-  const transcriptProjects = targetProject ? [targetProject] : projects
   for (const project of transcriptProjects) {
     const cwd = project.path as string
-    if (!cwd || !fs.existsSync(cwd)) continue
+    if (!await importDirectoryKey(cwd)) continue
 
     const branch = await detectBranchForPath(cwd)
     for (const transcriptSession of getClaudeTranscriptSessions(cwd)) {
@@ -1218,11 +1236,10 @@ export async function scanImportableSessions(
         }
         if (!row.id || !row.cwd) continue
         const cwd = String(row.cwd).replace(/^\\\\\?\\/, '')
-        if (!fs.existsSync(cwd)) continue
         if (existingProviderIds.has(String(row.id))) continue
-        if (targetProject && normalizeComparablePath(targetProject.path as string) !== normalizeComparablePath(cwd)) continue
-
-        const project = projects.find((entry: any) => normalizeComparablePath(entry.path as string) === normalizeComparablePath(cwd))
+        const key = await importDirectoryKey(cwd)
+        if (!key) continue
+        const project = projectsByPath.get(key)
         const branch = await detectBranchForPath(cwd)
         candidates.push({
           id: `codex:${row.id}`,
@@ -1266,13 +1283,6 @@ export async function importExternalSessions(
   for (const candidate of selected) {
     const sessionBackend = getProviderRunner(candidate.provider).sessionBackend
     if (sessionBackend && !sessionBackend.validate(candidate.providerSessionId, candidate.cwd)) continue
-    let projectId = candidate.projectId
-    if (!projectId) {
-      const createdProject = addProjectByPath(services, candidate.projectPath, candidate.projectName)
-      projectId = createdProject?.id as string
-    }
-    if (!projectId) continue
-
     let providerSessionId: string | undefined
     let providerSessionValidatedAt: number | null = null
     let providerSessionSource: string | undefined
@@ -1295,6 +1305,21 @@ export async function importExternalSessions(
       resumeStatus = 'ready'
     }
 
+    // Recheck after asynchronous provider validation. Skip only unavailable
+    // folders, keeping the result list accurate even for a partially valid batch.
+    let projectId = candidate.projectId
+    if (projectId) {
+      if (!(await statProjectPath(candidate.cwd))?.isDirectory()) continue
+    } else {
+      try {
+        const project = await addProjectByPath(services, candidate.projectPath, candidate.projectName)
+        projectId = project?.id
+      } catch (error) {
+        if (error instanceof ProjectPathError) continue
+        throw error
+      }
+    }
+    if (!projectId) continue
     const importedSession = db.addSession({
       id: uuidv4(),
       project_id: projectId,
@@ -1407,19 +1432,33 @@ export function listProjects({ db }: HandlerServices): any[] {
   return db.listProjects()
 }
 
-export function addProjectByPath(
+export class ProjectPathError extends Error {}
+
+function projectPathKey(folder: string): string {
+  const resolved = path.resolve(folder)
+  return process.platform === 'win32' ? path.toNamespacedPath(resolved).toLowerCase() : resolved
+}
+
+async function statProjectPath(folder: string) {
+  return folder ? fs.promises.stat(folder).catch(() => null) : null
+}
+
+export async function addProjectByPath(
   { db }: Pick<HandlerServices, 'db'>,
   projectPath: string,
   customName?: string
-): any {
-  const name = customName || path.basename(projectPath)
-  if (!fs.existsSync(projectPath)) {
-    throw new Error('Directory does not exist')
-  }
-  const existing = db.listProjects().find((p: any) => p.path === projectPath)
+): Promise<any> {
+  const folder = typeof projectPath === 'string' && projectPath.trim() ? path.resolve(projectPath) : ''
+  const info = await statProjectPath(folder)
+  if (!info) throw new ProjectPathError('Choose an existing folder you can access.')
+  if (!info.isDirectory()) throw new ProjectPathError('Select a folder to add as a project.')
+
+  // Check after the async validation so concurrent adds see the first insert.
+  const key = projectPathKey(folder)
+  const existing = db.listProjects().find((p) => projectPathKey(p.path) === key)
   if (existing) return existing
-  const id = uuidv4()
-  return db.addProject(id, name, projectPath)
+  const name = (typeof customName === 'string' && customName.trim()) || path.basename(folder) || folder
+  return db.addProject(uuidv4(), name, folder)
 }
 
 export function updateProject(
@@ -1497,6 +1536,36 @@ export async function syncWorktrees(
   }
 
   return { created, removed }
+}
+
+// The dialog and launch must agree about isolation, including repositories
+// with packed refs and linked worktrees whose .git marker is a file.
+async function inspectProjectGit(projectPath: string): Promise<{ hasGit: boolean; hasCommits: boolean }> {
+  try {
+    await fs.promises.lstat(path.join(projectPath, '.git'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    // Avoid treating a missing project directory as an ordinary folder.
+    await fs.promises.access(projectPath)
+    return { hasGit: false, hasCommits: false }
+  }
+
+  try {
+    await promisify(execFile)('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], {
+      cwd: projectPath, windowsHide: true, timeout: 5000
+    })
+    return { hasGit: true, hasCommits: true }
+  } catch (error) {
+    // An unborn HEAD exits 1. Other failures must not silently bypass isolation.
+    if ((error as { code?: number }).code === 1) return { hasGit: true, hasCommits: false }
+    throw new Error('Could not check Git in this project. Verify the repository and Git installation.', { cause: error })
+  }
+}
+
+export async function checkProjectGit({ db }: Pick<HandlerServices, 'db'>, projectId: string) {
+  const project = db.getProject(projectId)
+  if (!project) return { hasGit: false, hasCommits: false }
+  return inspectProjectGit(project.path)
 }
 
 export async function getProjectGitStatus(
@@ -1577,15 +1646,7 @@ export async function createSession(
   let worktreePath: string
   let branch: string
 
-  // Detect whether this project has git with at least one commit
-  const hasGit = fs.existsSync(path.join(project.path as string, '.git'))
-  let hasCommits = false
-  if (hasGit) {
-    try {
-      await simpleGit(project.path as string).revparse(['HEAD'])
-      hasCommits = true
-    } catch { /* empty repo — no commits yet */ }
-  }
+  const { hasGit, hasCommits } = await inspectProjectGit(project.path)
 
   if (!hasGit || !hasCommits || useMainRepo) {
     // Work directly in the project directory — no worktree

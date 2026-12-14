@@ -10,7 +10,6 @@ import { ChevronIcon, GroupIcon, TerminalIcon, ShellPromptIcon, UserIcon, MoreHo
 import { useQuickNotesStore } from '../stores/useQuickNotesStore'
 import { StatusDot } from './StatusDot'
 import { Tooltip } from './Tooltip'
-import { EmptyState } from './EmptyState'
 import type { Project, ProjectGroup, ProviderSubAgent, Session, SessionResumeHealth, TeamMember, TaskData } from '../types'
 import { assignPanelToPopoutTarget } from '../utils/popoutSelection'
 import { getOrderedTopLevelKeys } from '../utils/projectOrdering'
@@ -344,13 +343,14 @@ const SessionItem = memo(function SessionItem({ visible, ...props }: SessionItem
         : null)
     }).catch(() => {})
   }, [visible, projectPath, session.branch, session.worktree_path, session.id, session.type])
-  return <SessionRow {...props} divergence={divergence} changeSummary={changeSummary} />
+  return <SessionRow {...props} scrollToActive={visible && props.isActive} divergence={divergence} changeSummary={changeSummary} />
 })
 
 const SessionRow = memo(function SessionRow({
   session, childQTs, providerSubAgents, isActive, staggerClass, projectPath, resumeHealth,
-  divergence, changeSummary
+  divergence, changeSummary, scrollToActive
 }: SessionItemProps & {
+  scrollToActive: boolean
   divergence: { behind: number; ahead: number } | null
   changeSummary: { added: number; deleted: number } | null
 }) {
@@ -363,7 +363,6 @@ const SessionRow = memo(function SessionRow({
   const splitRoot = useUIStore(s => s.splitRoot)
   const remote = useUIStore(s => s.remoteSessionIds.has(session.id))
   const popped = useUIStore(s => s.poppedOutSessionIds.has(session.id))
-  const sidebarCollapsed = useUIStore(s => isActive && s.sidebarCollapsed)
   const showProviderBadges = useUIStore(s => s.showProviderBadges)
   const { teams, tasksByTeam } = useTeamStore()
   const isMainRepo = session.worktree_path === projectPath
@@ -414,10 +413,10 @@ const SessionRow = memo(function SessionRow({
 
   // Scroll active session into view
   useEffect(() => {
-    if (isActive && !sidebarCollapsed && itemRef.current) {
+    if (scrollToActive && itemRef.current) {
       itemRef.current.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
     }
-  }, [isActive, sidebarCollapsed])
+  }, [scrollToActive])
 
   const commitRename = async () => {
     const trimmed = renameValue.trim()
@@ -584,7 +583,7 @@ const SessionRow = memo(function SessionRow({
       </div>
 
       {hasChildren && (
-        <div className={`tree-children-wrapper ${isExpanded ? 'tree-children-wrapper--open' : ''}`}>
+        <div inert={!isExpanded} className={`tree-children-wrapper ${isExpanded ? 'tree-children-wrapper--open' : ''}`}>
           <div className="tree-children">
             {hasNotesPanel && (
               <ChildNotesItem parentId={session.id} parentName={session.name} parentType="session" />
@@ -660,7 +659,7 @@ function ProjectItem({
   treeVisible: boolean
 }) {
   const { sessions, activeSessionId } = useSessionStore()
-  const { expandedProjects, toggleProject, openContextMenu, renamingId, setRenamingId, setSidebarSelection } = useUIStore()
+  const { expandedProjects, toggleProject, openContextMenu, openDialog, renamingId, setRenamingId, setSidebarSelection } = useUIStore()
   const isExpanded = expandedProjects.has(project.id)
   const headerRef = useRef<HTMLDivElement>(null)
 
@@ -806,7 +805,7 @@ function ProjectItem({
           </div>
           <div className="tree-item-meta tree-item-meta--empty" aria-hidden="true" />
         </div>
-        <div className="tree-item-tail">
+        <div className="tree-item-tail project-actions">
           {!isRenaming && hasResumeWarning && projectWarningLabel && (
             <Tooltip label={projectWarningLabel}>
               <span className="tree-resume-warning tree-resume-warning--project" aria-label="Project resume warning">
@@ -814,11 +813,22 @@ function ProjectItem({
               </span>
             </Tooltip>
           )}
-          {!isRenaming && (
+          {!isRenaming && <>
             <button className="tree-item-actions" aria-label={`Actions for ${project.name}`} onClick={handleMoreClick}>
               <MoreHorizontalIcon />
             </button>
-          )}
+            <button
+              className={`tree-item-actions project-create${!hasVisibleChildren ? ' project-create--empty' : ''}`}
+              aria-label={`New session in ${project.name}`}
+              title={`New session in ${project.name}`}
+              onClick={e => {
+                e.stopPropagation()
+                openDialog('new-session', project.id)
+              }}
+            >
+              <PlusIcon />
+            </button>
+          </>}
           {hasVisibleChildren && (
             <ChevronIcon
               className={`tree-chevron ${isExpanded ? 'tree-chevron--open' : ''}`}
@@ -828,7 +838,7 @@ function ProjectItem({
       </div>
 
       {hasVisibleChildren && (
-        <div className={`tree-children-wrapper ${isExpanded ? 'tree-children-wrapper--open' : ''}`}>
+        <div inert={!isExpanded} className={`tree-children-wrapper ${isExpanded ? 'tree-children-wrapper--open' : ''}`}>
           <div className="tree-children">
             {topLevelActive.map((session, i) => (
               <SessionItem
@@ -1088,7 +1098,7 @@ function GroupItem({
       </div>
 
       {hasVisibleChildren && (
-        <div className={`tree-children-wrapper ${isExpanded ? 'tree-children-wrapper--open' : ''}`}>
+        <div inert={!isExpanded} className={`tree-children-wrapper ${isExpanded ? 'tree-children-wrapper--open' : ''}`}>
           <div className="tree-children">
             {groupProjects.map((project, i) => {
               const pIdx = useProjectStore.getState().projects.findIndex((item) => item.id === project.id)
@@ -1115,9 +1125,9 @@ function GroupItem({
 }
 
 export function ProjectTree() {
-  const { projects, groups, reorderProjects, addGroup, moveProjectToGroup } = useProjectStore()
+  const { projects, groups, reorderProjects, moveProjectToGroup } = useProjectStore()
   const { sessions } = useSessionStore()
-  const { sidebarCollapsed, searchQuery, expandedProjects, expandedSessions, expandedGroups, collapseProjects, openDialog, setRenamingId, toggleGroup, projectTopLevelOrder, setProjectTopLevelOrder } = useUIStore()
+  const { sidebarCollapsed, searchQuery, expandedProjects, expandedGroups, collapseProjects, openDialog, openContextMenu, projectTopLevelOrder, setProjectTopLevelOrder } = useUIStore()
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [dropTarget, setDropTarget] = useState<{ index: number; position: 'above' | 'below' } | null>(null)
   const [topLevelDragKey, setTopLevelDragKey] = useState<string | null>(null)
@@ -1130,10 +1140,6 @@ export function ProjectTree() {
     update()
     return () => document.removeEventListener('visibilitychange', update)
   }, [])
-
-  if (projects.length === 0) {
-    return <EmptyState />
-  }
 
   const handleDragStart = (e: React.DragEvent, index: number) => {
     const project = projects[index]
@@ -1256,9 +1262,6 @@ export function ProjectTree() {
   const dragState = { dragIndex, dropTarget }
   const topLevelDragState = { dragKey: topLevelDragKey, dropTarget: topLevelDropTarget }
 
-  const projectIds = new Set(projects.map(project => project.id))
-  const totalSessions = sessions.filter(s => projectIds.has(s.project_id) && s.status !== 'deleted').length
-
   // Split projects into ungrouped and per-group
   const ungroupedProjects = projects.filter((p) => !p.group_id)
   const orderedTopLevelKeys = getOrderedTopLevelKeys(ungroupedProjects, groups, projectTopLevelOrder)
@@ -1266,44 +1269,39 @@ export function ProjectTree() {
   const groupByKey = new Map(groups.map((group) => [`group:${group.id}`, group]))
   const projectIndexById = new Map(projects.map((project, index) => [project.id, index]))
   const projectGroupIds = groups.map((g) => g.id)
-  const hasAnyExpanded = expandedProjects.size > 0 || expandedSessions.size > 0 ||
-    projectGroupIds.some((id) => expandedGroups.has(id))
+  const hasAnyExpanded = projectGroupIds.some(id => expandedGroups.has(id)) ||
+    sessions.some(s => !s.agentId && s.status !== 'deleted' && expandedProjects.has(s.project_id))
 
   const handleSectionContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    useUIStore.getState().openContextMenu({ x: e.clientX, y: e.clientY, type: 'projects-header', targetId: '' })
-  }
-
-  const handleCreateGroup = async (e: React.MouseEvent) => {
-    e.stopPropagation()
-    const group = await addGroup('New Group')
-    if (!group) return
-    toggleGroup(group.id)
-    requestAnimationFrame(() => setRenamingId(group.id))
+    openContextMenu({ x: e.clientX, y: e.clientY, type: 'projects-header', targetId: '' })
   }
 
   return (
     <>
-      <div className="section-header stagger-4" onContextMenu={handleSectionContextMenu}>
+      <div className="section-header projects-header stagger-4" onContextMenu={handleSectionContextMenu}>
         <span className="section-label">Projects</span>
         <div className="section-header__actions">
-          <span className="section-count">{totalSessions}</span>
           {hasAnyExpanded && (
             <button className="section-collapse-btn" aria-label="Collapse all projects" onClick={(e) => { e.stopPropagation(); collapseProjects(projects.map((p) => p.id), projectGroupIds) }} title="Collapse all">
               <ChevronsCollapseIcon />
             </button>
           )}
-          <button className="section-add-btn" onClick={handleCreateGroup} aria-label="New project group" title="New group">
-            <FolderPlusIcon />
+          <button className="section-add-btn" aria-label="Project actions" title="Project actions" aria-haspopup="menu" onClick={e => {
+            const rect = e.currentTarget.getBoundingClientRect()
+            openContextMenu({ x: rect.left, y: rect.bottom, type: 'projects-header', targetId: '' })
+          }}>
+            <MoreHorizontalIcon />
           </button>
           <button className="section-add-btn" onClick={(e) => { e.stopPropagation(); openDialog('add-project') }} aria-label="Add project" title="Add project (Ctrl+P)">
-            <PlusIcon />
+            <FolderPlusIcon />
           </button>
         </div>
       </div>
 
       <div className="tree" onDragLeave={() => { setDropTarget(null); setTopLevelDropTarget(null) }}>
+        {!projects.length && !groups.length && <p className="projects-empty">No projects yet</p>}
         {orderedTopLevelKeys.map((entryKey, index) => {
           if (entryKey.startsWith('project:')) {
             const project = ungroupedProjectByKey.get(entryKey)

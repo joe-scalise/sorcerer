@@ -11,10 +11,12 @@ import {
   HandlerServices,
   listProjects,
   addProjectByPath,
+  ProjectPathError,
   updateProject,
   removeProject,
   syncWorktrees,
   getProjectGitStatus,
+  checkProjectGit,
   listSessions,
   createSession,
   spawnShell,
@@ -26,6 +28,8 @@ import {
   restartSession,
   resumeSession,
   getSessionResumeHealth,
+  getSessionResumeHealthBatch,
+  listProviderSubAgents,
   getSessionDiagnostics,
   setSessionTeam,
   pushSessionBranch,
@@ -380,6 +384,7 @@ export class ApiServer {
       'project:reorder': (projectIds: string[]) => s.db.reorderProjects(projectIds),
       'project:sync-worktrees': (projectId: string) => syncWorktrees(s, projectId),
       'project:git-status': (projectPath: string) => getProjectGitStatus(s, projectPath),
+      'project:check-git': (projectId: string) => checkProjectGit(s, projectId),
 
       // Project groups
       'project-group:list': () => s.db.listProjectGroups(),
@@ -415,6 +420,8 @@ export class ApiServer {
       'session:restart': (sessionId: string) => restartSession(s, sessionId),
       'session:resume': (sessionId: string) => resumeSession(s, sessionId),
       'session:resume-health': (sessionId: string) => getSessionResumeHealth(s, sessionId),
+      'session:resume-health-batch': (sessionIds: unknown) => getSessionResumeHealthBatch(s, sessionIds),
+      'session:list-provider-subagents': (sessionId: string) => listProviderSubAgents(s, sessionId),
       'session:diagnostics': (sessionId: string) => getSessionDiagnostics(s, sessionId),
       'session:scan-imports': (projectId?: string) => scanImportableSessions(s, projectId),
       'session:import': (candidateIds: string[]) => importExternalSessions(s, candidateIds),
@@ -730,6 +737,10 @@ export class ApiServer {
   }
 
   private handleRequestError(res: http.ServerResponse, err: unknown): void {
+    if (err instanceof ProjectPathError) {
+      this.sendError(res, 400, 'invalid_project_path', err.message)
+      return
+    }
     if (err instanceof FeatureDisabledError) {
       this.sendError(res, 403, 'feature_disabled', err.message)
       return

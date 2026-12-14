@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { SearchIcon, FolderIcon, BotIcon, SessionWindowIcon } from './icons'
 import { useUIStore } from '../stores/useUIStore'
 import { useProjectStore } from '../stores/useProjectStore'
@@ -6,61 +6,58 @@ import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { getFeatures } from '../features'
 import { activateSession } from '../utils/activateSession'
+import { revealProject } from '../utils/revealProject'
 import { searchWorkspace, type SidebarMatch } from '../utils/workspaceSearch'
 import '../styles/workspaceSearch.css'
 
-export function SearchBar() {
-  const visible = useUIStore(s => s.searchOpen || Boolean(s.searchQuery))
-  return visible ? <WorkspaceSearch /> : null
-}
-
-function WorkspaceSearch() {
-  const { searchQuery, setSearchQuery, closeSearch } = useUIStore()
-  const projects = useProjectStore(s => s.projects)
-  const sessions = useSessionStore(s => s.sessions)
-  const agents = useAgentStore(s => s.agents)
-  const inputRef = useRef<HTMLInputElement>(null)
-  const [cursor, setCursor] = useState(0)
+export function SearchBar({ children }: { children: ReactNode }) {
+  const { searchQuery, searchOpen, openSearch, setSearchQuery, closeSearch } = useUIStore()
+  const visible = searchOpen || Boolean(searchQuery)
   const searching = Boolean(searchQuery.trim())
-  const results = useMemo(() => searchWorkspace(searchQuery, projects, sessions,
-    getFeatures().standaloneAgents ? agents : []), [searchQuery, projects, sessions, agents])
+  const projects = useProjectStore(s => searching ? s.projects : null)
+  const sessions = useSessionStore(s => searching ? s.sessions : null)
+  const agents = useAgentStore(s => searching && getFeatures().standaloneAgents ? s.agents : null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const [cursor, setCursor] = useState(0)
+  const results = useMemo(() => projects && sessions
+    ? searchWorkspace(searchQuery, projects, sessions, agents ?? []) : [], [searchQuery, projects, sessions, agents])
   const index = Math.min(cursor, results.length - 1)
   const selected = results[index]
 
-  useEffect(() => { inputRef.current?.focus() }, [])
+  // Restore the control that was replaced by the input, without stealing
+  // focus on the initial render or when returning to a terminal.
+  const wasOpen = useRef(false)
+  useLayoutEffect(() => {
+    if (visible) inputRef.current?.focus()
+    else if (wasOpen.current && document.activeElement === document.body) toggleRef.current?.focus()
+    wasOpen.current = visible
+  }, [visible])
   useEffect(() => { setCursor(0) }, [searchQuery])
   useEffect(() => {
     if (selected) document.getElementById(`search-match-${index}`)?.scrollIntoView?.({ block: 'nearest' })
   }, [index, selected])
 
   function choose(item: SidebarMatch) {
-    closeSearch()
     if (item.type !== 'project') {
+      closeSearch()
       void activateSession(item.id)
       return
     }
-    const group = projects.find(project => project.id === item.id)?.group_id
-    const ui = useUIStore.getState()
-    ui.setSidebarSelection({ type: 'project', id: item.id })
-    if (group && !ui.expandedGroups.has(group)) ui.toggleGroup(group)
-    if (!ui.expandedProjects.has(item.id)) ui.toggleProject(item.id)
-    requestAnimationFrame(() => {
-      const row = Array.from(document.querySelectorAll<HTMLElement>('[data-project-id]')).find(el => el.dataset.projectId === item.id)
-      row?.querySelector<HTMLButtonElement>('.tree-item-actions')?.focus()
-      row?.scrollIntoView?.({ block: 'nearest' })
-    })
+    const project = projects?.find(project => project.id === item.id)
+    if (project) revealProject(project)
   }
 
   return (
     <>
-      <div className="search-container" id="sidebar-search">
-        <div className="search-wrapper">
+      <div className="action-bar stagger-2">
+        {visible ? <div className="search-container" id="sidebar-search">
           <SearchIcon className="search-icon" />
           <input
             ref={inputRef}
             className="search-input"
             type="text"
-            placeholder="Find a session…"
+            placeholder="Search…"
             role="combobox"
             aria-autocomplete="list"
             aria-describedby="workspace-search-help"
@@ -94,13 +91,18 @@ function WorkspaceSearch() {
                 inputRef.current?.focus()
               } else {
                 closeSearch()
-                document.querySelector<HTMLButtonElement>('.sidebar-search-toggle')?.focus()
               }
             }}
           >
             &times;
           </button>
-        </div>
+        </div> : <button type="button" ref={toggleRef} className="action-btn sidebar-search-toggle"
+          onClick={openSearch} aria-label="Quick switch — search projects and sessions" title="Search projects and sessions (Ctrl+K)">
+          <SearchIcon />
+          <span>Quick switch</span>
+          <kbd>Ctrl K</kbd>
+        </button>}
+        {children}
       </div>
       {searching && <>
         <div className="workspace-search-summary">

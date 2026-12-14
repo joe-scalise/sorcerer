@@ -1,10 +1,9 @@
 import { useCallback, useRef, useEffect, useState } from 'react'
 import { ActionBar } from './ActionBar'
-import { SearchBar } from './SearchBar'
 import { AgentTree } from './AgentTree'
 import { getFeatures } from '../features'
 import { ProjectTree } from './ProjectTree'
-import { SidebarFooter, PinnedStats, useStatsPinned } from './SidebarFooter'
+import { SidebarFooter } from './SidebarFooter'
 import { getStatusLabel } from './StatusDot'
 import { PanelLeftCloseIcon, BotIcon, SessionWindowIcon, ShellPromptIcon } from './icons'
 import { useUIStore, getAllSessionIds, AGENT_PANE_MIN, SIDEBAR_DEFAULT } from '../stores/useUIStore'
@@ -17,11 +16,10 @@ import { getProjectsInSidebarOrder } from '../utils/projectOrdering'
 export function Sidebar() {
   const {
     sidebarCollapsed, sidebarHidden, toggleSidebarCollapse,
-    sidebarWidth, setSidebarWidth, agentPaneHeight, setAgentPaneHeight, searchQuery
+    sidebarWidth, setSidebarWidth, agentPaneHeight, setAgentPaneHeight, searchQuery, searchOpen
   } = useUIStore()
   const [liveSidebarWidth, setLiveSidebarWidth] = useState(sidebarWidth)
   const [liveAgentPaneHeight, setLiveAgentPaneHeight] = useState(agentPaneHeight)
-  const { pinned, togglePin } = useStatsPinned()
   const agents = useAgentStore((s) => s.agents)
   const agentGroups = useAgentStore((s) => s.groups)
   const showAgentPane = getFeatures().standaloneAgents && (agents.length > 0 || agentGroups.length > 0)
@@ -125,7 +123,7 @@ export function Sidebar() {
   // with the icon rail still defers that work until the first expansion.
   const mode = sidebarCollapsed ? 'collapsed' : 'expanded'
   const [initialMode, setInitialMode] = useState<'collapsed' | 'expanded' | null>(mode)
-  if (initialMode && initialMode !== mode) setInitialMode(null)
+  if (initialMode && (initialMode !== mode || (searchOpen && !sidebarCollapsed))) setInitialMode(null)
   if (sidebarHidden) return null
 
   return (
@@ -145,7 +143,7 @@ export function Sidebar() {
       </div>
 
       <ActionBar collapsed={sidebarCollapsed} />
-      {sidebarCollapsed ? <CollapsedTree /> : <SearchBar />}
+      {sidebarCollapsed && <CollapsedTree />}
       {initialMode !== 'collapsed' && (
         <div className="sidebar-content" ref={contentRef} hidden={sidebarCollapsed || Boolean(searchQuery.trim())}>
           {showAgentPane && (
@@ -159,8 +157,7 @@ export function Sidebar() {
           </div>
         </div>
       )}
-      {!sidebarCollapsed && pinned && <PinnedStats />}
-      <SidebarFooter collapsed={sidebarCollapsed} width={liveSidebarWidth} pinned={pinned} togglePin={togglePin} />
+      <SidebarFooter collapsed={sidebarCollapsed} width={liveSidebarWidth} />
       {!sidebarCollapsed && <div className="sidebar-resize-handle" onMouseDown={onMouseDown} />}
     </aside>
   )

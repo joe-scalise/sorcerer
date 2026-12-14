@@ -155,8 +155,9 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
       remove: (id: string) => rpc('project:remove', id),
       reorder: (projectIds: string[]) => rpc('project:reorder', projectIds),
       gitStatus: (projectPath: string) => rpc('project:git-status', projectPath),
+      checkGit: (projectId: string) => rpc('project:check-git', projectId),
       syncWorktrees: (projectId: string) => rpc('project:sync-worktrees', projectId)
-    },
+    } satisfies SorcererAPI['project'],
 
     projectGroup: {
       list: () => rpc('project-group:list'),
@@ -186,6 +187,7 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
       restart: (sessionId: string) => rpc('session:restart', sessionId),
       resume: (sessionId: string) => rpc('session:resume', sessionId),
       resumeHealth: (sessionId: string) => rpc('session:resume-health', sessionId),
+      resumeHealthBatch: (sessionIds: string[]) => rpc('session:resume-health-batch', sessionIds),
       diagnostics: (sessionId: string) => rpc('session:diagnostics', sessionId),
       listProviderSubAgents: (sessionId: string) => rpc('session:list-provider-subagents', sessionId),
       setTeam: (sessionId: string, teamName: string | null) => rpc('session:set-team', sessionId, teamName),
@@ -253,8 +255,12 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
           callback(payload.exitCode)
         })
       },
-      onResumeFailed: () => () => {}
-    },
+      // These notifications are desktop-only. The shared app still installs
+      // and disposes their listeners at startup, even with Agents disabled.
+      onResumeFailed: () => () => {},
+      onAgentRestarted: () => () => {},
+      onAgentRunComplete: () => () => {}
+    } satisfies SorcererAPI['terminal'],
 
     teams: {
       list: () => rpc('teams:list'),
@@ -295,7 +301,9 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
     },
 
     settings: {
-      get: (key: string) => rpc('settings:get', key),
+      // The authenticated browser can only read the shared theme. Use local
+      // defaults for desktop preferences rather than making forbidden requests.
+      get: (key: string) => key === 'theme' ? rpc('settings:get', key) : Promise.resolve(undefined),
       set: (key: string, value: string) => rpc('settings:set', key, value)
     },
 
@@ -309,7 +317,6 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
       features: () => rpc('system:features'),
       userInfo: () => rpc('system:userInfo'),
       accountPicture: async () => null,
-      memoryUsage: async () => ({ totalMB: 0, breakdown: [], processCount: 0 }),
       networkIp: async () => '0.0.0.0',
       checkUpdate: async () => null,
       platform: 'unknown' as string
@@ -319,6 +326,7 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
       open: async () => ({ opened: false }),
       close: async () => ({ closed: false }),
       isOpen: async () => false,
+      assignToSelectionTarget: async () => false,
       getScrollback: async () => '',
       broadcastTheme: () => {},
       onOpened: () => () => {},

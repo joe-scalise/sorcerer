@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { getApi } from '../api/client'
+import { getApi, isElectron } from '../api/client'
 import { getFeatures } from '../features'
 import { useUIStore, findLeaf, findLeafBySession } from '../stores/useUIStore'
 import { useProjectStore } from '../stores/useProjectStore'
@@ -8,7 +8,7 @@ import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useToastStore } from '../stores/useToastStore'
 import {
-  PlusIcon, CopyIcon, TrashIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon,
+  PlusIcon, FolderPlusIcon, GroupIcon, CopyIcon, TrashIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon,
   RefreshIcon, UploadIcon, ExternalLinkIcon, ArchiveIcon, RotateCcwIcon, EditIcon, PlayIcon, StopIcon, TerminalIcon, MergeIcon, NotesIcon, SmartphoneIcon, FolderIcon, SettingsIcon, MaximizeIcon
 } from './icons'
 import { useQuickNotesStore } from '../stores/useQuickNotesStore'
@@ -99,13 +99,20 @@ export function ContextMenu() {
 
   useEffect(() => {
     if (!contextMenu) return
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
     const onClick = (e: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
         closeContextMenu()
       }
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); closeContextMenu(); return }
+      if (e.key === 'Escape' || e.key === 'Tab') {
+        if (e.key === 'Escape') e.preventDefault()
+        e.stopImmediatePropagation()
+        closeContextMenu()
+        if (trigger?.isConnected) trigger.focus()
+        return
+      }
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
         if (!menuRef.current) return
@@ -120,6 +127,9 @@ export function ContextMenu() {
       }
     }
     const frame = requestAnimationFrame(() => {
+      if (contextMenu.type === 'projects-header') {
+        menuRef.current?.querySelector<HTMLButtonElement>('.context-menu-item:not(:disabled)')?.focus()
+      }
       window.addEventListener('click', onClick)
       window.addEventListener('contextmenu', onClick)
       window.addEventListener('keydown', onKey)
@@ -274,7 +284,7 @@ export function ContextMenu() {
       { label: 'Split Down', icon: <SplitVerticalIcon className={iconClass} />, action: () => { focusTargetPanel(contextMenu.targetId); splitDown(contextMenu.targetId) } },
       ...panelExpansionItems,
       { label: 'Focus Mode', icon: <MaximizeIcon className={iconClass} />, action: () => enterFocusMode(contextMenu.targetId) },
-      { label: 'Pop Out', icon: <ExternalLinkIcon className={iconClass} />, action: async () => {
+      { label: 'Pop Out', disabled: !isElectron, icon: <ExternalLinkIcon className={iconClass} />, action: async () => {
         await getApi().popout.open('terminal', contextMenu.targetId, targetAgent?.name || 'Agent')
         // Clear the panel in the main app so it's not shown in two places
         const { splitRoot: root, setPanelSession } = useUIStore.getState()
@@ -363,11 +373,11 @@ export function ContextMenu() {
     ]
   } else if (contextMenu.type === 'projects-header') {
     items = [
-      { label: 'Add Project', icon: <PlusIcon className={iconClass} />, action: () => openDialog('add-project') },
+      { label: 'Add Project', icon: <FolderPlusIcon className={iconClass} />, shortcut: 'Ctrl+P', action: () => openDialog('add-project') },
       { label: 'Import Sessions', icon: <UploadIcon className={iconClass} />, action: () => openDialog('import-sessions') },
       { label: 'Refresh Projects', icon: <RefreshIcon className={iconClass} />, eager: true, action: refreshProjectSidebar },
       { type: 'separator' },
-      { label: 'New Group', icon: <FolderIcon className={iconClass} />, action: async () => {
+      { label: 'New Group', icon: <GroupIcon className={iconClass} />, action: async () => {
         const group = await useProjectStore.getState().addGroup('New Group')
         if (group) {
           useUIStore.getState().toggleGroup(group.id)
@@ -402,7 +412,7 @@ export function ContextMenu() {
     items = [
       { label: 'New Session', icon: <PlusIcon className={iconClass} />, shortcut: 'Ctrl+N', action: () => openDialog('new-session', contextMenu.targetId) },
       { label: 'Import Sessions', icon: <UploadIcon className={iconClass} />, action: () => openDialog('import-sessions', contextMenu.targetId) },
-      { label: 'Open Quick Terminal', icon: <TerminalIcon className={iconClass} />, action: async () => {
+      { label: 'Open Quick Terminal', disabled: !isElectron, icon: <TerminalIcon className={iconClass} />, action: async () => {
         const newSession = await window.sorcerer?.session.createProjectQuickTerminal(contextMenu.targetId)
         if (newSession) {
           await useSessionStore.getState().loadSessions()
@@ -493,7 +503,7 @@ export function ContextMenu() {
       { label: 'Copy Worktree Path', icon: <CopyIcon className={iconClass} />, action: () => {
         if (targetSession) copyToClipboard(targetSession.worktree_path)
       }},
-      { label: 'Open Worktree Path', icon: <FolderIcon className={iconClass} />, action: () => {
+      { label: 'Open Worktree Path', disabled: !isElectron, icon: <FolderIcon className={iconClass} />, action: () => {
         if (targetSession) window.sorcerer?.window.openPath(targetSession.worktree_path)
       }},
       { type: 'separator' },
@@ -516,7 +526,7 @@ export function ContextMenu() {
       { label: 'Split Down', icon: <SplitVerticalIcon className={iconClass} />, action: () => { focusTargetPanel(contextMenu.targetId); splitDown(contextMenu.targetId) } },
       ...panelExpansionItems,
       { label: 'Focus Mode', icon: <MaximizeIcon className={iconClass} />, action: () => enterFocusMode(contextMenu.targetId) },
-      { label: 'Pop Out', icon: <ExternalLinkIcon className={iconClass} />, action: async () => {
+      { label: 'Pop Out', disabled: !isElectron, icon: <ExternalLinkIcon className={iconClass} />, action: async () => {
         await getApi().popout.open('terminal', contextMenu.targetId, targetSession?.name || 'Session')
         // Clear the panel in the main app so it's not shown in two places
         const { splitRoot: root, setPanelSession } = useUIStore.getState()
@@ -571,7 +581,7 @@ export function ContextMenu() {
       { label: targetSession?.branch ? 'Copy Worktree Path' : 'Copy Path', icon: <CopyIcon className={iconClass} />, action: () => {
         if (targetSession) copyToClipboard(targetSession.worktree_path)
       }},
-      { label: targetSession?.branch ? 'Open Worktree Path' : 'Open Path', icon: <FolderIcon className={iconClass} />, action: () => {
+      { label: targetSession?.branch ? 'Open Worktree Path' : 'Open Path', disabled: !isElectron, icon: <FolderIcon className={iconClass} />, action: () => {
         if (targetSession) window.sorcerer?.window.openPath(targetSession.worktree_path)
       }},
       ...(targetSession?.branch ? [
@@ -582,7 +592,7 @@ export function ContextMenu() {
             addToast(result.error || 'Push failed', 'error')
           }
         }},
-        { label: 'Open Remote', icon: <ExternalLinkIcon className={iconClass} />, action: async () => {
+        { label: 'Open Remote', disabled: !isElectron, icon: <ExternalLinkIcon className={iconClass} />, action: async () => {
           try {
             const result = await getApi().session.openRemote(contextMenu.targetId)
             if (!result.opened) {
@@ -607,6 +617,8 @@ export function ContextMenu() {
   return createPortal(
     <div
       className="context-menu"
+      role="menu"
+      aria-label={contextMenu.type === 'projects-header' ? 'Project actions' : 'Actions'}
       ref={menuRef}
       style={{
         top: pos?.top ?? contextMenu.y,
@@ -616,7 +628,7 @@ export function ContextMenu() {
     >
       {items.map((item, i) =>
         'type' in item && item.type === 'separator' ? (
-          <div key={i} className="context-menu-separator" />
+          <div key={i} role="separator" className="context-menu-separator" />
         ) : 'type' in item && item.type === 'meta' ? (
           <div key={i} className="context-menu-meta">
             <span className="context-menu-meta-label">{item.label}</span>
@@ -625,6 +637,7 @@ export function ContextMenu() {
         ) : (
           <button
             key={i}
+            role="menuitem"
             className={`context-menu-item ${item.danger ? 'context-menu-item--danger' : ''} ${loadingItem === i ? 'context-menu-item--active' : ''}`}
             disabled={item.disabled || loadingItem !== null}
             onClick={async () => {

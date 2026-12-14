@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Dialog, DialogField, DialogActions, DialogButton } from '../Dialog'
 import { DialogSelect } from '../DialogSelect'
 import { getApi } from '../../api/client'
@@ -7,6 +7,8 @@ import { useProjectStore } from '../../stores/useProjectStore'
 import { useSessionStore } from '../../stores/useSessionStore'
 import { useProviders } from '../../hooks/useProviders'
 import { resolveNewSessionProjectId } from '../../utils/newSessionDefaults'
+import { revealProject } from '../../utils/revealProject'
+import { focusTerminal } from '../TerminalView'
 
 export function NewSessionDialog() {
   const { activeDialog, dialogTargetId, closeDialog } = useUIStore()
@@ -25,6 +27,16 @@ export function NewSessionDialog() {
   const [gitError, setGitError] = useState<string | null>(null)
   const [gitInfo, setGitInfo] = useState<{ hasGit: boolean; hasCommits: boolean } | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const created = useRef<string | null>(null)
+
+  // Wait for the closing dialog to release its focus trap and restore focus
+  // before handing typing over to the terminal. Cancelling preserves the trigger.
+  useEffect(() => () => {
+    const id = created.current
+    if (id) requestAnimationFrame(() => {
+      if (!useUIStore.getState().activeDialog && useSessionStore.getState().activeSessionId === id) focusTerminal(id)
+    })
+  }, [])
 
   const open = activeDialog === 'new-session'
   const selectedProvider = getProvider(provider) || defaultProvider
@@ -99,7 +111,7 @@ export function NewSessionDialog() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!canSubmit) return
+    if (!canSubmit || !project) return
     setSubmitting(true)
     setError(null)
     try {
@@ -115,6 +127,8 @@ export function NewSessionDialog() {
       if (!result?.session) {
         setError(result?.error || 'Failed to create session')
       } else {
+        created.current = result.session.id
+        revealProject(project, result.session.id)
         resetAndClose()
       }
     } catch (err) {
@@ -229,6 +243,7 @@ export function NewSessionDialog() {
           <input
             className="dialog-input"
             type="text"
+            aria-label="Session name"
             placeholder="e.g. feature-auth, fix-bug-42"
             value={name}
             onChange={(e) => setName(e.target.value)}
