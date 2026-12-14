@@ -37,12 +37,14 @@ Requires a supported AI CLI tool installed, such as [Claude Code](https://docs.a
 ## Features
 
 - **Workspace** — Click Workspace in the title bar to filter sessions by project and status. Review highlights idle sessions with nonzero exits or known resume warnings. With no split open, choose Pair sessions, pick the left and right sessions, then open the split. Neither session is restarted.
+- **Session cleanup** — In Workspace, open **…** on an idle session to archive it locally. **Archived** lets you restore it without starting the CLI. **Delete** permanently removes the session and its Quick Notes. For an isolated worktree, read the confirmation before continuing. Sorcerer tries to commit changes and push the branch, then removes the worktree, including ignored files.
+- **Empty window** — Close Workspace with **×** and reopen it from the title bar. Choose **ASCII lightning**, **Particles** or **Off** in **Settings → Appearance → Empty window**.
 - **Quick switch** — Press Ctrl+K and type a project, session, branch, provider or model. Combine terms to narrow the list. Use the arrow keys and Enter to open a result. Escape clears the query, then closes search.
 - **Multi-session management** — Run multiple AI agent sessions side-by-side with persistent terminals
 - **Project & worktree isolation** — Automatically create git worktrees so each session works in its own branch
 - **Split view** — View and interact with multiple sessions simultaneously. Use a panel's menu → **Expand horizontally** or **Expand vertically** to extend it across a neighboring split while keeping the other panels visible. Available directions depend on the surrounding layout.
 - **Team awareness** — Monitor provider-specific integrations such as Claude Code teams and tasks
-- **Projects** — Use the folder button beside **Projects** (`Ctrl+P`) to add an existing folder. The **+** on a project starts a session there. The compose button beside **Quick switch** (`Ctrl+N`) uses the current project.
+- **Projects** — Use the folder button beside **Projects** (`Ctrl+P`) to add an existing folder. The **+** on a project starts a session there. The compose button beside **Quick switch** (`Ctrl+N`) uses the current project. Use the double chevrons to collapse or expand all projects. Drag the sidebar edge or focus it and use the arrow keys. Double-click or press Enter to reset the width.
 - **Active since** — See when the oldest running project session or terminal started. Hover over the time for the running count and full start date.
 - **Session recovery** — Resume previous sessions, detect orphaned worktrees, recover from crashes
 - **Quick Notes** — Per-session scratchpad that persists across restarts

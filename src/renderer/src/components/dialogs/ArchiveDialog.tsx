@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Dialog, DialogActions, DialogButton } from '../Dialog'
 import { useUIStore } from '../../stores/useUIStore'
+import { useProjectStore } from '../../stores/useProjectStore'
 import { useSessionStore } from '../../stores/useSessionStore'
 
 export function ArchiveDialog() {
@@ -15,6 +16,7 @@ export function ArchiveDialog() {
     ? sessions.find((s) => s.id === dialogTargetId)
     : undefined
   const targetName = targetSession?.name ?? 'this session'
+  const projectPath = useProjectStore(s => s.projects.find(p => p.id === targetSession?.project_id)?.path)
 
   const handleConfirm = async () => {
     if (!dialogTargetId || loading) return
@@ -51,7 +53,9 @@ export function ArchiveDialog() {
           Archive <strong>{targetName}</strong>?
         </p>
         <p className="dialog-confirm-subtext">
-          The session process will be stopped. Work will be auto-committed and pushed. You can restore it later.
+          Sorcerer will stop the process. {targetSession?.worktree_path === projectPath
+            ? 'Project files and Git are untouched.'
+            : 'Sorcerer will try to commit worktree changes and push the branch.'} You can restore the session later.
         </p>
         {error && <div className="dialog-error" role="alert">{error}</div>}
       </div>

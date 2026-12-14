@@ -100,8 +100,8 @@ export function App() {
     const groupsPromise = loadGroups().then(() => {
       // Auto-expand all groups on first load
       const groups = useProjectStore.getState().groups
-      const { expandedGroups } = useUIStore.getState()
-      if (expandedGroups.size === 0 && groups.length > 0) {
+      const { expandedGroups, hasProjectLayout } = useUIStore.getState()
+      if (!hasProjectLayout && expandedGroups.size === 0 && groups.length > 0) {
         const expanded = new Set<string>()
         for (const g of groups) expanded.add(g.id)
         useUIStore.setState({ expandedGroups: expanded })
@@ -111,8 +111,8 @@ export function App() {
     const projectsPromise = loadProjects().then(() => {
       // Auto-expand all projects on first load
       const projects = useProjectStore.getState().projects
-      const { expandedProjects } = useUIStore.getState()
-      if (expandedProjects.size === 0 && projects.length > 0) {
+      const { expandedProjects, hasProjectLayout } = useUIStore.getState()
+      if (!hasProjectLayout && expandedProjects.size === 0 && projects.length > 0) {
         const expanded = new Set<string>()
         for (const p of projects) expanded.add(p.id)
         useUIStore.setState({ expandedProjects: expanded })

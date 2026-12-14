@@ -13,6 +13,7 @@ import { THEMES, getThemeById, applyTheme } from '../../themes'
 import { gravatarUrl } from '../SidebarFooter'
 import { Tooltip } from '../Tooltip'
 import { DialogSelect } from '../DialogSelect'
+import { saveAnimationSetting, useAnimationSettings } from '../../hooks/useAnimationSettings'
 import { useProviders } from '../../hooks/useProviders'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { UpdateActions, UpdateSummary } from '../Updates'
@@ -1265,16 +1266,13 @@ function KeybindingsTab() {
 
 function AppearanceTab() {
   const [themeId, setThemeId] = useSetting('theme', 'default')
-  const [particlesEnabled, setParticlesEnabled] = useSetting('particlesEnabled', 'true')
-  const [particleIntensity, setParticleIntensity] = useSetting('particleIntensity', '0.5')
+  const { emptyAnimation, particlesEnabled, particleIntensity } = useAnimationSettings()
   const themes = Object.values(THEMES)
 
   const selectTheme = (id: string) => {
     setThemeId(id)
     applyTheme(getThemeById(id))
   }
-
-  const notifyParticles = () => window.dispatchEvent(new CustomEvent('sorcerer:settings-updated'))
 
   return (
     <>
@@ -1283,6 +1281,7 @@ function AppearanceTab() {
         {themes.map((theme) => (
           <button
             key={theme.id}
+            aria-pressed={themeId === theme.id}
             className={`theme-option ${themeId === theme.id ? 'theme-option--active' : ''}`}
             onClick={() => selectTheme(theme.id)}
             type="button"
@@ -1300,11 +1299,20 @@ function AppearanceTab() {
         ))}
       </div>
 
-      <SectionTitle>Particles</SectionTitle>
-      <SettingRow label="Particle animation" description="Show rising particle effect in the titlebar and empty panels">
-        <Toggle checked={particlesEnabled !== 'false'} onChange={(v) => { setParticlesEnabled(v ? 'true' : 'false'); notifyParticles() }} label="Particle animation" />
+      <SectionTitle>Animation</SectionTitle>
+      <SettingRow label="Empty window" description="Shown when you close Workspace with no session selected">
+        <DialogSelect ariaLabel="Empty window animation" value={emptyAnimation} style={{ width: 152 }}
+          options={[
+            { value: 'ascii', label: 'ASCII lightning' },
+            { value: 'particles', label: 'Particles' },
+            { value: 'off', label: 'Off' }
+          ]}
+          onChange={v => saveAnimationSetting('emptyAnimation', v === 'particles' || v === 'off' ? v : 'ascii')} />
       </SettingRow>
-      {particlesEnabled !== 'false' && (
+      <SettingRow label="Titlebar particles" description="Show rising particles while sessions are running">
+        <Toggle checked={particlesEnabled} onChange={v => saveAnimationSetting('particlesEnabled', v)} label="Titlebar particles" />
+      </SettingRow>
+      {particlesEnabled && (
         <SettingRow label="Titlebar intensity" description="Brightness of particles in the titlebar">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <input
@@ -1313,10 +1321,11 @@ function AppearanceTab() {
               max="1"
               step="0.1"
               value={particleIntensity}
-              onChange={(e) => { setParticleIntensity(e.target.value); notifyParticles() }}
+              aria-label="Titlebar intensity"
+              onChange={e => saveAnimationSetting('particleIntensity', Number(e.target.value))}
               style={{ width: 120, accentColor: 'var(--accent)' }}
             />
-            <span style={{ fontSize: 12, color: 'var(--text-tertiary)', minWidth: 32 }}>{Math.round(parseFloat(particleIntensity) * 100)}%</span>
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', minWidth: 32 }}>{Math.round(particleIntensity * 100)}%</span>
           </div>
         </SettingRow>
       )}

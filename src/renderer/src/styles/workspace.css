@@ -38,7 +38,7 @@
 
 .workspace-trigger span { color: var(--workspace-review); }
 .workspace-trigger .workspace-mark { width: 17px; height: 16px; }
-.workspace-mark { width: 32px; height: 28px; color: var(--accent); flex-shrink: 0; }
+.workspace-mark { width: 32px; height: 28px; color: var(--workspace-secondary); flex-shrink: 0; }
 .workspace-trigger:hover, .workspace button:enabled:hover, .workspace-start button:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
@@ -49,6 +49,13 @@
   outline-offset: -2px;
 }
 
+.workspace .workspace-close, .workspace-start .workspace-close {
+  padding: 0;
+  color: var(--workspace-secondary);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.workspace-start-heading { width: 100%; }
 .workspace-start {
   display: grid;
   align-content: center;
@@ -92,7 +99,7 @@
 .workspace-heading button { margin-left: auto; }
 .workspace-heading kbd { font: 11px var(--font-mono); color: var(--workspace-secondary); }
 
-.workspace button.workspace-action, .workspace-start button, .workspace select {
+.workspace button.workspace-action, .workspace-start .workspace-action, .workspace select {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -104,7 +111,7 @@
 }
 
 .workspace-action svg { width: 16px; height: 16px; }
-.workspace-controls button:last-child, .workspace-start button:first-child {
+.workspace-controls button:last-child, .workspace-start .workspace-action:first-child {
   background: var(--accent-glow);
   color: var(--workspace-accent);
 }
@@ -132,17 +139,64 @@
 }
 .workspace-filters span { font: 11px var(--font-mono); margin-left: 7px; }
 .workspace-hint { padding: 14px 6px 4px; line-height: 1.6; overflow-wrap: anywhere; }
-.workspace-rows { overflow-y: auto; min-height: 0; }
-.workspace button.workspace-row {
+.workspace-rows {
+  overflow-y: auto;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-medium) transparent;
+  scrollbar-gutter: stable;
+}
+.workspace-entry {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+  align-items: center;
+  border-bottom: 1px solid var(--border-subtle);
   content-visibility: auto;
-  contain-intrinsic-block-size: auto 38px;
+  contain-intrinsic-block-size: auto 64px;
+}
+.workspace-entry:has(:focus-visible) { content-visibility: visible; }
+.workspace button.workspace-more {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  color: var(--workspace-secondary);
+  border-radius: var(--radius-md);
+}
+.workspace-more svg { width: 17px; height: 17px; }
+.workspace-more[aria-expanded=true] { background: var(--bg-active); }
+.workspace-manage {
+  grid-column: 1 / -1;
+  background: var(--surface-glass-faint);
+  padding: 12px;
+  border-radius: var(--radius-md);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.workspace-manage strong { color: var(--text-primary); font-size: 13px; }
+.workspace-manage code { font: 11px var(--font-mono); }
+.workspace-manage-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+/* Keep permanent confirmation away from the initial Delete button. */
+.workspace-manage-actions[data-confirm=true] .workspace-remove { margin-right: auto; order: -1; }
+.workspace-manage button.workspace-remove, .workspace-manage [role=alert] {
+  color: color-mix(in srgb, var(--danger) 66%, var(--workspace-ink));
+}
+.workspace-manage button.workspace-remove:enabled:hover { background: var(--danger-surface); }
+.workspace .workspace-hint button { color: var(--workspace-accent); }
+.workspace button.workspace-row {
   display: grid;
   grid-template-columns: 23px minmax(0, 1.6fr) minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
   width: 100%;
   padding: 13px 9px;
-  border-bottom: 1px solid var(--border-subtle);
   text-align: left;
 }
 .workspace-row[aria-pressed=true] { background: var(--accent-glow); }
@@ -166,7 +220,7 @@
 }
 .workspace-row[data-state=review] :is(.workspace-glyph, .workspace-state strong) { color: var(--workspace-review); }
 
-@container (max-width: 530px) {
+@container (max-width: 570px) {
   .workspace-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .workspace-controls select { width: 100%; }
   .workspace-controls .workspace-filter { min-width: 0; }
@@ -177,7 +231,7 @@
   .workspace-filters button { padding-inline: 6px; }
   .workspace select { max-width: 100%; }
 }
-@container (max-width: 345px) {
+@container (max-width: 385px) {
   .workspace-row .workspace-state span { display: none; }
   .workspace-state { min-width: 0; }
   .workspace-controls { grid-template-columns: 1fr; }

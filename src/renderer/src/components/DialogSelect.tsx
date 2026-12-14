@@ -9,6 +9,7 @@ export interface DialogSelectOption {
 }
 
 interface DialogSelectProps {
+  ariaLabel?: string
   value: string
   onChange: (value: string) => void
   options: DialogSelectOption[]
@@ -38,7 +39,7 @@ function findNextEnabled(options: DialogSelectOption[], startIndex: number, dire
   return -1
 }
 
-export function DialogSelect({ value, onChange, options, disabled = false, placeholder, style }: DialogSelectProps) {
+export function DialogSelect({ ariaLabel, value, onChange, options, disabled = false, placeholder, style }: DialogSelectProps) {
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([])
@@ -188,6 +189,7 @@ export function DialogSelect({ value, onChange, options, disabled = false, place
       <button
         ref={triggerRef}
         type="button"
+        aria-label={ariaLabel}
         className={`dialog-input dialog-select__trigger ${open ? 'dialog-select__trigger--open' : ''}`}
         onClick={() => !disabled && setOpen((current) => !current)}
         onKeyDown={handleTriggerKeyDown}

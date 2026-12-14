@@ -1,0 +1,72 @@
+.empty-window {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  container-type: size;
+  overflow: hidden;
+}
+
+.empty-window-center {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: clamp(12px, 4cqh, 32px);
+  padding-bottom: min(10cqh, 70px);
+}
+
+.ascii-bolt {
+  margin: 0;
+  color: var(--accent);
+  font: 600 min(11px, 3cqw, 1.95cqh)/0.94 var(--font-mono);
+  font-variant-ligatures: none;
+  letter-spacing: 0;
+  white-space: pre;
+  user-select: none;
+  background: linear-gradient(150deg, var(--text-primary) 8%, var(--accent) 48%, var(--text-secondary) 98%);
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.empty-mark {
+  width: min(84px, 30cqw, 24cqh);
+  aspect-ratio: 1;
+  background: var(--text-secondary);
+  opacity: 0.35;
+  mask: url('../../../../build/mark.svg') center / contain no-repeat;
+}
+
+.empty-window-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+
+.empty-window-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-md);
+  padding: 9px;
+  color: color-mix(in srgb, var(--text-secondary) 70%, var(--text-primary));
+  font: 12px var(--font-sans);
+  cursor: pointer;
+}
+
+.empty-window-actions button:hover { background: var(--bg-hover); color: var(--text-primary); }
+.empty-window-actions button:focus-visible { outline: 2px solid var(--accent); }
+.empty-window-actions kbd {
+  font: 11px var(--font-mono);
+  padding: 2px 5px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+}
+
+@container (max-width: 380px) {
+  .empty-window-actions { flex-direction: column; gap: 0; }
+  .empty-window-actions button { justify-content: space-between; }
+}

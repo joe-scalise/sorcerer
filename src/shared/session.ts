@@ -29,3 +29,17 @@ export interface Session {
   provider?: string
   model?: string
 }
+
+// Keep destructive confirmations tied to the exact session and project shown.
+// Never send transcript tails or provider credentials back with a command.
+export type WorkspaceCommand = {
+  action: 'archive' | 'restore' | 'delete'
+  projectPath: string
+  target: Pick<Session, 'id' | 'name' | 'status' | 'project_id' | 'worktree_path' | 'branch' | 'type' | 'started_at' | 'last_exited_at'>
+}
+
+export function sameWorkspaceTarget(a: WorkspaceCommand['target'], b: WorkspaceCommand['target']) {
+  return a.id === b.id && a.status === b.status && a.name === b.name && a.type === b.type &&
+    a.project_id === b.project_id && a.worktree_path === b.worktree_path && a.branch === b.branch &&
+    a.started_at === b.started_at && a.last_exited_at === b.last_exited_at
+}

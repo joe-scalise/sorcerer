@@ -1,4 +1,4 @@
-import { useCallback, useRef, useEffect, useState } from 'react'
+import { useCallback, useRef, useEffect, useLayoutEffect, useState } from 'react'
 import { ActionBar } from './ActionBar'
 import { AgentTree } from './AgentTree'
 import { getFeatures } from '../features'
@@ -6,19 +6,49 @@ import { ProjectTree } from './ProjectTree'
 import { SidebarFooter } from './SidebarFooter'
 import { getStatusLabel } from './StatusDot'
 import { PanelLeftCloseIcon, BotIcon, SessionWindowIcon, ShellPromptIcon } from './icons'
-import { useUIStore, getAllSessionIds, AGENT_PANE_MIN, SIDEBAR_DEFAULT } from '../stores/useUIStore'
+import { useUIStore, getAllSessionIds, AGENT_PANE_MIN, SIDEBAR_DEFAULT, SIDEBAR_MIN, clampSidebarWidth } from '../stores/useUIStore'
+import { useInboxStore } from '../stores/useInboxStore'
 import { useProjectStore } from '../stores/useProjectStore'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { assignPanelToPopoutTarget } from '../utils/popoutSelection'
 import { getProjectsInSidebarOrder } from '../utils/projectOrdering'
 
+// The docked inbox already reserves 520px for the sidebar and terminal together.
+// Keep 320px for the terminal, even while dragging either edge or restoring a layout.
+export function sidebarWidthLimit(viewport: number, dockedInbox: number) {
+  return clampSidebarWidth(Math.min(Math.floor(viewport * 0.4), viewport - dockedInbox - 320))
+}
+
+function useSidebarWidthLimit() {
+  const inboxEnabled = useInboxStore(s => s.enabled)
+  const [limit, setLimit] = useState(() => sidebarWidthLimit(window.innerWidth, 0))
+  useLayoutEffect(() => {
+    const inbox = inboxEnabled ? document.querySelector<HTMLElement>('.inbox-panel') : null
+    const update = () => {
+      const docked = inbox && getComputedStyle(inbox).position !== 'absolute'
+      setLimit(sidebarWidthLimit(window.innerWidth, docked ? inbox.offsetWidth : 0))
+    }
+    update()
+    const observer = inbox && new ResizeObserver(update)
+    if (inbox && observer) observer.observe(inbox)
+    window.addEventListener('resize', update)
+    return () => {
+      observer?.disconnect()
+      window.removeEventListener('resize', update)
+    }
+  }, [inboxEnabled])
+  return limit
+}
+
 export function Sidebar() {
   const {
     sidebarCollapsed, sidebarHidden, toggleSidebarCollapse,
     sidebarWidth, setSidebarWidth, agentPaneHeight, setAgentPaneHeight, searchQuery, searchOpen
   } = useUIStore()
-  const [liveSidebarWidth, setLiveSidebarWidth] = useState(sidebarWidth)
+  const maxWidth = useSidebarWidthLimit()
+  const [dragWidth, setDragWidth] = useState<number | null>(null)
+  const liveSidebarWidth = clampSidebarWidth(dragWidth ?? sidebarWidth, maxWidth)
   const [liveAgentPaneHeight, setLiveAgentPaneHeight] = useState(agentPaneHeight)
   const agents = useAgentStore((s) => s.agents)
   const agentGroups = useAgentStore((s) => s.groups)
@@ -34,25 +64,35 @@ export function Sidebar() {
   const contentRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (!isResizing.current) {
-      setLiveSidebarWidth(sidebarWidth)
-    }
-  }, [sidebarWidth])
-
-  useEffect(() => {
     if (!isAgentPaneResizing.current) {
       setLiveAgentPaneHeight(agentPaneHeight)
     }
   }, [agentPaneHeight])
 
   const getSidebarWidthWithSnap = useCallback((width: number, bypassSnap: boolean) => {
-    if (!bypassSnap && Math.abs(width - SIDEBAR_DEFAULT) <= DEFAULT_WIDTH_SNAP) {
-      return SIDEBAR_DEFAULT
+    const snap = !bypassSnap && Math.abs(width - SIDEBAR_DEFAULT) <= DEFAULT_WIDTH_SNAP
+    return clampSidebarWidth(snap ? SIDEBAR_DEFAULT : width, maxWidth)
+  }, [maxWidth])
+
+  const resetWidth = () => setSidebarWidth(SIDEBAR_DEFAULT)
+  const onResizeKeyDown = (e: React.KeyboardEvent) => {
+    const step = e.shiftKey ? 1 : 16
+    let width: number
+    switch (e.key) {
+      case 'ArrowLeft': width = liveSidebarWidth - step; break
+      case 'ArrowRight': width = liveSidebarWidth + step; break
+      case 'Home': width = SIDEBAR_MIN; break
+      case 'End': width = maxWidth; break
+      case 'Enter': e.preventDefault(); resetWidth(); return
+      default: return
     }
-    return width
-  }, [])
+    e.preventDefault()
+    e.stopPropagation()
+    setSidebarWidth(clampSidebarWidth(width, maxWidth))
+  }
 
   const onMouseDown = useCallback((e: React.MouseEvent) => {
+    if (e.button !== 0) return
     e.preventDefault()
     isResizing.current = true
     document.body.style.cursor = 'col-resize'
@@ -71,7 +111,7 @@ export function Sidebar() {
           if (sidebarRef.current) {
             sidebarRef.current.style.opacity = ''
           }
-          setLiveSidebarWidth(getSidebarWidthWithSnap(e.clientX, e.altKey))
+          setDragWidth(getSidebarWidthWithSnap(e.clientX, e.altKey))
         }
       }
       if (isAgentPaneResizing.current && contentRef.current) {
@@ -90,8 +130,8 @@ export function Sidebar() {
         if (sidebarRef.current) {
           sidebarRef.current.style.opacity = ''
         }
+        setDragWidth(null)
         if (e.clientX < SNAP_THRESHOLD && !sidebarCollapsed) {
-          setLiveSidebarWidth(sidebarWidth)
           toggleSidebarCollapse()
         } else {
           setSidebarWidth(getSidebarWidthWithSnap(e.clientX, e.altKey))
@@ -110,7 +150,24 @@ export function Sidebar() {
       window.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('mouseup', onMouseUp)
     }
-  }, [getSidebarWidthWithSnap, setSidebarWidth, sidebarWidth, sidebarCollapsed, toggleSidebarCollapse, setAgentPaneHeight, liveAgentPaneHeight])
+  }, [getSidebarWidthWithSnap, setSidebarWidth, sidebarCollapsed, toggleSidebarCollapse, setAgentPaneHeight, liveAgentPaneHeight])
+
+  useEffect(() => {
+    const stop = () => {
+      if (!isResizing.current && !isAgentPaneResizing.current) return
+      isResizing.current = isAgentPaneResizing.current = false
+      if (sidebarRef.current) sidebarRef.current.style.opacity = ''
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+      setDragWidth(null)
+      setLiveAgentPaneHeight(agentPaneHeight)
+    }
+    window.addEventListener('blur', stop)
+    return () => {
+      window.removeEventListener('blur', stop)
+      stop()
+    }
+  }, [agentPaneHeight, sidebarCollapsed, sidebarHidden])
 
   const onAgentPaneMouseDown = useCallback((e: React.MouseEvent) => {
     e.preventDefault()
@@ -158,7 +215,13 @@ export function Sidebar() {
         </div>
       )}
       <SidebarFooter collapsed={sidebarCollapsed} width={liveSidebarWidth} />
-      {!sidebarCollapsed && <div className="sidebar-resize-handle" onMouseDown={onMouseDown} />}
+      {!sidebarCollapsed && (
+        <div className="sidebar-resize-handle" role="separator" tabIndex={0}
+          aria-label="Resize sidebar" aria-orientation="vertical"
+          aria-valuemin={SIDEBAR_MIN} aria-valuemax={maxWidth} aria-valuenow={liveSidebarWidth}
+          title="Resize sidebar (double-click or press Enter to reset)"
+          onMouseDown={onMouseDown} onDoubleClick={resetWidth} onKeyDown={onResizeKeyDown} />
+      )}
     </aside>
   )
 }

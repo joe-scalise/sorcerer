@@ -6,7 +6,7 @@ import { useProjectStore } from '../stores/useProjectStore'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useUIStore, getAllSessionIds, findLeafBySession } from '../stores/useUIStore'
 import { useTeamStore } from '../stores/useTeamStore'
-import { ChevronIcon, GroupIcon, TerminalIcon, ShellPromptIcon, UserIcon, MoreHorizontalIcon, NotesIcon, WifiIcon, ChevronsCollapseIcon, PlusIcon, AlertTriangleIcon, BotIcon, FolderPlusIcon } from './icons'
+import { ChevronIcon, GroupIcon, TerminalIcon, ShellPromptIcon, UserIcon, MoreHorizontalIcon, NotesIcon, WifiIcon, ChevronsCollapseIcon, ChevronsExpandIcon, PlusIcon, AlertTriangleIcon, BotIcon, FolderPlusIcon } from './icons'
 import { useQuickNotesStore } from '../stores/useQuickNotesStore'
 import { StatusDot } from './StatusDot'
 import { Tooltip } from './Tooltip'
@@ -40,7 +40,7 @@ function formatSessionChangeSummaryTooltip(status: { added: number; deleted: num
 }
 
 function formatResumeWarning(health: SessionResumeHealth | null | undefined): string | null {
-  if (!health || health.canResume || !health.reason) return null
+  if (!health || health.canResume || health.restartOnly || !health.reason) return null
   return [health.reason, ...health.guidance].join(' ')
 }
 
@@ -568,7 +568,6 @@ const SessionRow = memo(function SessionRow({
             <button className="tree-item-actions" aria-label={`Actions for session ${session.name}`} onClick={handleMoreClick}>
               <MoreHorizontalIcon />
             </button>
-            <StatusDot status={popped && session.status === 'active' ? 'popped-out' : session.status} />
             {hasChildren && (
               <ChevronIcon
                 className={`tree-chevron ${isExpanded ? 'tree-chevron--open' : ''}`}
@@ -578,6 +577,7 @@ const SessionRow = memo(function SessionRow({
                 }}
               />
             )}
+            <StatusDot status={popped && session.status === 'active' ? 'popped-out' : session.status} />
           </div>
         )}
       </div>
@@ -680,12 +680,19 @@ function ProjectItem({
   }
   const archivedSessions = projectSessions.filter((s) => s.status === 'archived')
   const hasVisibleChildren = topLevelActive.length > 0 || archivedSessions.length > 0
-  const { resumeHealthBySession, providerSubAgentsBySession } = useProjectActivity(projectSessions, treeVisible, isExpanded)
+  const [archiveOpen, setArchiveOpen] = useState(false)
+  const archivedSelected = archivedSessions.some(s => s.id === activeSessionId)
+  useEffect(() => {
+    if (archivedSelected) setArchiveOpen(true)
+  }, [activeSessionId, archivedSelected])
+  const visibleSessions = useMemo(() => archiveOpen && isExpanded
+    ? projectSessions : projectSessions.filter(s => s.status !== 'archived'), [projectSessions, archiveOpen, isExpanded])
+  const { resumeHealthBySession, providerSubAgentsBySession } = useProjectActivity(visibleSessions, treeVisible, isExpanded)
 
   useEffect(() => shareResumeChecks(project.id, resumeHealthBySession), [project.id, resumeHealthBySession])
   useEffect(() => () => forgetResumeChecks(project.id), [project.id])
 
-  const hasResumeWarning = projectSessions.some((session) => resumeHealthBySession[session.id] && !resumeHealthBySession[session.id].canResume)
+  const hasResumeWarning = visibleSessions.some(session => formatResumeWarning(resumeHealthBySession[session.id]))
   const projectWarningLabel = hasResumeWarning
     ? 'One or more sessions in this project cannot be resumed safely. Expand the project to review the affected sessions.'
     : null
@@ -855,10 +862,12 @@ function ProjectItem({
             ))}
             {archivedSessions.length > 0 && (
               <>
-                <div className="tree-archived-divider">
+                <button className="tree-archived-divider" aria-expanded={archiveOpen}
+                  onClick={() => setArchiveOpen(open => !open)}>
                   <span className="tree-archived-label">Archived ({archivedSessions.length})</span>
-                </div>
-                {archivedSessions.map((session, i) => (
+                  <ChevronIcon className={`tree-chevron ${archiveOpen ? 'tree-chevron--open' : ''}`} />
+                </button>
+                {archiveOpen && archivedSessions.map((session, i) => (
                   <SessionItem
                     key={session.id}
                     session={session}
@@ -1124,10 +1133,10 @@ function GroupItem({
   )
 }
 
-export function ProjectTree() {
+export const ProjectTree = memo(function ProjectTree() {
   const { projects, groups, reorderProjects, moveProjectToGroup } = useProjectStore()
   const { sessions } = useSessionStore()
-  const { sidebarCollapsed, searchQuery, expandedProjects, expandedGroups, collapseProjects, openDialog, openContextMenu, projectTopLevelOrder, setProjectTopLevelOrder } = useUIStore()
+  const { sidebarCollapsed, searchQuery, expandedProjects, expandedGroups, setProjectsExpanded, openDialog, openContextMenu, projectTopLevelOrder, setProjectTopLevelOrder } = useUIStore()
   const [dragIndex, setDragIndex] = useState<number | null>(null)
   const [dropTarget, setDropTarget] = useState<{ index: number; position: 'above' | 'below' } | null>(null)
   const [topLevelDragKey, setTopLevelDragKey] = useState<string | null>(null)
@@ -1268,9 +1277,16 @@ export function ProjectTree() {
   const ungroupedProjectByKey = new Map(ungroupedProjects.map((project) => [`project:${project.id}`, project]))
   const groupByKey = new Map(groups.map((group) => [`group:${group.id}`, group]))
   const projectIndexById = new Map(projects.map((project, index) => [project.id, index]))
-  const projectGroupIds = groups.map((g) => g.id)
+  // A remembered expansion inside a closed group isn't visible.
+  const occupiedGroups = new Set(projects.map(p => p.group_id))
+  const projectGroupIds = groups.filter(g => occupiedGroups.has(g.id)).map(g => g.id)
+  const withChildren = new Set(sessions
+    .filter(s => !s.agentId && s.status !== 'deleted' && (!s.parent_session_id || s.status === 'archived'))
+    .map(s => s.project_id))
+  const expandable = projects.filter(p => withChildren.has(p.id))
   const hasAnyExpanded = projectGroupIds.some(id => expandedGroups.has(id)) ||
-    sessions.some(s => !s.agentId && s.status !== 'deleted' && expandedProjects.has(s.project_id))
+    expandable.some(p => !p.group_id && expandedProjects.has(p.id))
+  const bulkLabel = hasAnyExpanded ? 'Collapse all projects' : 'Expand all projects'
 
   const handleSectionContextMenu = (e: React.MouseEvent) => {
     e.preventDefault()
@@ -1283,9 +1299,12 @@ export function ProjectTree() {
       <div className="section-header projects-header stagger-4" onContextMenu={handleSectionContextMenu}>
         <span className="section-label">Projects</span>
         <div className="section-header__actions">
-          {hasAnyExpanded && (
-            <button className="section-collapse-btn" aria-label="Collapse all projects" onClick={(e) => { e.stopPropagation(); collapseProjects(projects.map((p) => p.id), projectGroupIds) }} title="Collapse all">
-              <ChevronsCollapseIcon />
+          {(projectGroupIds.length > 0 || expandable.length > 0) && (
+            <button className="section-collapse-btn" aria-label={bulkLabel} title={bulkLabel} onClick={e => {
+              e.stopPropagation()
+              setProjectsExpanded(expandable.map(p => p.id), projectGroupIds, !hasAnyExpanded)
+            }}>
+              {hasAnyExpanded ? <ChevronsCollapseIcon /> : <ChevronsExpandIcon />}
             </button>
           )}
           <button className="section-add-btn" aria-label="Project actions" title="Project actions" aria-haspopup="menu" onClick={e => {
@@ -1358,4 +1377,4 @@ export function ProjectTree() {
       </div>
     </>
   )
-}
+})

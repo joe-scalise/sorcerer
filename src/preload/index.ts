@@ -1,5 +1,5 @@
 import type { SessionResumeHealth } from '../shared/resume-health'
-import type { Session } from '../shared/session'
+import type { Session, WorkspaceCommand } from '../shared/session'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { UpdateAPI, UpdateState } from '../shared/update'
 import type { InboxCreateInput, InboxUpdateInput, InboxItem } from '../shared/inbox'
@@ -59,6 +59,7 @@ const api = {
     import: (candidateIds: string[]) => ipcRenderer.invoke('session:import', candidateIds),
     spawnShell: (sessionId: string, cwd: string) => ipcRenderer.invoke('session:spawn-shell', sessionId, cwd),
     kill: (sessionId: string) => ipcRenderer.invoke('session:kill', sessionId),
+    manage: (command: WorkspaceCommand) => ipcRenderer.invoke('session:manage', command) as Promise<Session | null>,
     archive: (sessionId: string) => ipcRenderer.invoke('session:archive', sessionId),
     delete: (sessionId: string) => ipcRenderer.invoke('session:delete', sessionId),
     restart: (sessionId: string) => ipcRenderer.invoke('session:restart', sessionId),

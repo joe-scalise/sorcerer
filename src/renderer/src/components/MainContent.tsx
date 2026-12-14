@@ -15,6 +15,8 @@ import { useQuickNotesStore } from '../stores/useQuickNotesStore'
 import { useToastStore } from '../stores/useToastStore'
 import { MissionPanel } from './MissionPanel'
 import { ParticleCanvas } from './ParticleCanvas'
+import { EmptyWindow } from './EmptyWindow'
+import { useAnimationSettings } from '../hooks/useAnimationSettings'
 import { PanelActionsMenu, type PanelActionMenuItem } from './PanelActionsMenu'
 import type { Session, Agent, SessionResumeHealth, SessionDiagnostics, SplitNode } from '../types'
 
@@ -218,10 +220,9 @@ function IdleAgentPanel({ agent }: { agent: Agent }) {
   )
 }
 
-function TerminalPanel({ session, agent, particlesEnabled, isFocused = true, isFocusOverlay }: {
+function TerminalPanel({ session, agent, isFocused = true, isFocusOverlay }: {
   session: Session | undefined
   agent: Agent | undefined
-  particlesEnabled?: boolean
   isFocused?: boolean
   isFocusOverlay?: boolean
 }) {
@@ -230,7 +231,6 @@ function TerminalPanel({ session, agent, particlesEnabled, isFocused = true, isF
   if (!activeItem) {
     return (
       <div className="terminal-placeholder">
-        {particlesEnabled && <ParticleCanvas />}
         <TerminalIcon className="terminal-placeholder-icon" />
         <div className="terminal-placeholder-text">
           Select a session to connect to its terminal<br />
@@ -387,7 +387,7 @@ function FocusModeOverlay({
           {quickNotes ? (
             <QuickNotesPanel panelSessionId={sessionId} />
           ) : (
-            <TerminalPanel session={session} agent={agent} isFocused isFocusOverlay particlesEnabled={false} />
+            <TerminalPanel session={session} agent={agent} isFocused isFocusOverlay />
           )}
         </div>
       </div>
@@ -700,36 +700,13 @@ function SplitNodeView({ node }: { node: SplitNode }) {
   )
 }
 
-function useParticleSettings() {
-  const [enabled, setEnabled] = useState(true)
-  const [intensity, setIntensity] = useState(0.5)
-  useEffect(() => {
-    getApi().settings.get('particlesEnabled').then((v) => {
-      if (v !== undefined) setEnabled(v !== 'false')
-    })
-    getApi().settings.get('particleIntensity').then((v) => {
-      if (v !== undefined) setIntensity(parseFloat(v) || 0.5)
-    })
-    const handler = () => {
-      getApi().settings.get('particlesEnabled').then((v) => {
-        if (v !== undefined) setEnabled(v !== 'false')
-      })
-      getApi().settings.get('particleIntensity').then((v) => {
-        if (v !== undefined) setIntensity(parseFloat(v) || 0.5)
-      })
-    }
-    window.addEventListener('sorcerer:settings-updated', handler)
-    return () => window.removeEventListener('sorcerer:settings-updated', handler)
-  }, [])
-  return { enabled, intensity }
-}
-
 export function MainContent() {
   const { sessions, activeSessionId, setActiveSession, deleteSession, createQuickTerminal, addLocalSession } = useSessionStore()
   const { projects } = useProjectStore()
   const { agents: agentsList } = useAgentStore()
   const { splitRoot, splitRight, splitDown, maximizedPanelId, focusModeSessionId, exitFocusMode, spotlightMode, toggleSpotlightMode } = useUIStore()
-  const particles = useParticleSettings()
+  const { particlesEnabled, particleIntensity, emptyAnimation } = useAnimationSettings()
+  const [workspaceClosed, setWorkspaceClosed] = useState(false)
 
   const activeSession = sessions.find((s) => s.id === activeSessionId)
   const activeAgent = !activeSession && activeSessionId
@@ -742,6 +719,7 @@ export function MainContent() {
   const hasActiveSessions = sessions.some((s) => s.status === 'active')
   // Empty state = no split layout and no active item selected
   const showingEmptyState = !splitRoot && !activeSession && !activeAgent && !activeQuickNotes
+  const showWorkspace = showingEmptyState && !workspaceClosed
   const activePanelMenuItems: PanelActionMenuItem[] = []
 
   if (activeQuickNotes && activeSessionId) {
@@ -873,10 +851,10 @@ export function MainContent() {
     <div className="main-content">
       {/* Titlebar — minimal drag region */}
       <div className="main-titlebar">
-        {particles.enabled && hasActiveSessions && !showingEmptyState && (
-          <ParticleCanvas count={15} brightness={particles.intensity} />
+        {particlesEnabled && hasActiveSessions && !showingEmptyState && (
+          <ParticleCanvas count={15} brightness={particleIntensity} />
         )}
-        {!showingEmptyState && <WorkspaceButton />}
+        {!showWorkspace && <WorkspaceButton />}
       </div>
       <Updates />
 
@@ -924,10 +902,15 @@ export function MainContent() {
               }}>&times;</button>
             </div>
           </div>
-          <TerminalPanel session={activeSession} agent={activeAgent} particlesEnabled={particles.enabled} />
+          <TerminalPanel session={activeSession} agent={activeAgent} />
         </div>
+      ) : showWorkspace ? (
+        <WorkspaceOverview onClose={() => {
+          setWorkspaceClosed(true)
+          requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.workspace-trigger')?.focus())
+        }} />
       ) : (
-        <WorkspaceOverview />
+        <EmptyWindow animation={emptyAnimation} />
       )}
       {focusModeSessionId && (
         <FocusModeOverlay sessionId={focusModeSessionId} onClose={exitFocusMode} />

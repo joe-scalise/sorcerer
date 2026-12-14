@@ -572,6 +572,15 @@ export class DatabaseService {
     return results
   }
 
+  // Cleanup needs ownership, not the saved terminal output of every session.
+  listSessionLocations(): { id: string; parent_session_id: string | null; worktree_path: string }[] {
+    if (!this.db) throw new Error('Cannot check session locations while the database is closed.')
+    const rows = this.db.exec("SELECT id, parent_session_id, worktree_path FROM sessions WHERE status != 'deleted'")
+    return (rows[0]?.values ?? []).map(([id, parent, folder]) => ({
+      id: String(id), parent_session_id: parent == null ? null : String(parent), worktree_path: String(folder ?? '')
+    }))
+  }
+
   getSession(id: string): any | undefined {
     if (!this.db) return undefined
     const stmt = this.db.prepare('SELECT * FROM sessions WHERE id = ?')

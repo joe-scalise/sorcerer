@@ -33,7 +33,7 @@ beforeEach(async () => {
   db = new DatabaseService()
   await db.ensureReady()
   const services = {
-    db, pty: { onOutput: vi.fn(), onExit: vi.fn(), removeOutputListener: vi.fn(), removeExitListener: vi.fn() },
+    db, pty: { isRunning: () => false, onOutput: vi.fn(), onExit: vi.fn(), removeOutputListener: vi.fn(), removeExitListener: vi.fn() },
     fileWatcher: { onEvent: vi.fn() }, worktree: {}
   } as unknown as HandlerServices
   registerIPC(services.pty, services.db, services.worktree, services.fileWatcher)
@@ -83,6 +83,25 @@ it('uses the desktop sidebar checks for remote subagents and batched recovery', 
   expect(checks).toEqual(await ipc('session:resume-health-batch', ids))
   expect(checks).toHaveLength(2)
   await expect(remote.session.listProviderSubAgents(ids[0])).resolves.toEqual([])
+})
+
+it('honors attached terminals and stale confirmations across desktop and browser Workspace actions', async () => {
+  db.addProject('p', 'Workspace', directory)
+  const data = { project_id: 'p', branch: 'main', worktree_path: directory, status: 'idle' }
+  const target = db.addSession({ ...data, id: 's', name: 'Session' })
+  db.addSession({ ...data, id: 't', name: 'Shell', type: 'quick-terminal', parent_session_id: 's' })
+  const command = { target, projectPath: directory }
+  await expect(remote.session.manage({ ...command, action: 'delete' })).rejects.toThrow('attached terminals')
+  expect(db.getSession('s')).toBeDefined()
+  await ipc('session:delete', 't')
+  const archived = await remote.session.manage({ ...command, action: 'archive' })
+  expect(archived?.status).toBe('archived')
+  await expect(ipc('session:manage', { ...command, action: 'delete' })).rejects.toThrow('changed')
+  const restored = await ipc('session:manage', { ...command, action: 'restore', target: archived })
+  expect(restored.status).toBe('idle')
+  await remote.session.manage({ ...command, target: restored, action: 'delete' })
+  expect(db.listSessions('p')).toEqual([])
+  expect(db.getProject('p').path).toBe(directory)
 })
 
 it('preserves the original project and custom name across the desktop picker and browser', async () => {

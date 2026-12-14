@@ -1,5 +1,6 @@
 import { getFeatureFlags, requireStandaloneAgents } from '../services/features'
 import { listInboxItems, createInboxItem, updateInboxItem, reorderInboxItem, deleteInboxItem } from './inbox-handlers'
+import type { WorkspaceCommand } from '../../shared/session'
 import type { InboxCreateInput, InboxUpdateInput } from '../../shared/inbox'
 import { ipcMain, dialog, shell, app } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
@@ -30,6 +31,7 @@ import {
   renameSession,
   killSession,
   archiveSession,
+  manageWorkspaceSession,
   deleteSession,
   restartSession,
   resumeSession,
@@ -445,6 +447,10 @@ export function registerIPC(
 
   ipcMain.handle('session:kill', (_event, sessionId: string) => {
     return killSession(services, sessionId)
+  })
+
+  ipcMain.handle('session:manage', (_event, command: WorkspaceCommand) => {
+    return manageWorkspaceSession(services, command)
   })
 
   ipcMain.handle('session:archive', async (_event, sessionId: string) => {

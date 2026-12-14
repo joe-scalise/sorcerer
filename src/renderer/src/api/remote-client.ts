@@ -1,3 +1,4 @@
+import type { Session, WorkspaceCommand } from '../../../shared/session'
 import type { SorcererAPI } from '../../../preload/index'
 import type { InboxCreateInput, InboxUpdateInput, InboxItem } from '../../../shared/inbox'
 
@@ -137,6 +138,10 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
       body: JSON.stringify({ method, args })
     })
     if (!res.ok) {
+      if (res.status === 409) {
+        const conflict = await res.clone().json().catch(() => null)
+        if (conflict?.code === 'session_cleanup' && typeof conflict.error === 'string') throw new Error(conflict.error)
+      }
       const body = await res.text().catch(() => '')
       throw new Error(`Remote API error (${res.status}): ${body}`)
     }
@@ -182,6 +187,7 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
       import: (candidateIds: string[]) => rpc('session:import', candidateIds),
       spawnShell: (sessionId: string, cwd: string) => rpc('session:spawn-shell', sessionId, cwd),
       kill: (sessionId: string) => rpc('session:kill', sessionId),
+      manage: (command: WorkspaceCommand) => rpc('session:manage', command) as Promise<Session | null>,
       archive: (sessionId: string) => rpc('session:archive', sessionId),
       delete: (sessionId: string) => rpc('session:delete', sessionId),
       restart: (sessionId: string) => rpc('session:restart', sessionId),

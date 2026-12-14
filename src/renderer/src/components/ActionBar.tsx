@@ -9,6 +9,11 @@ export function ActionBar({ collapsed }: { collapsed: boolean }) {
   const hasProjects = useProjectStore(s => s.projects.length > 0)
   const canSearch = hasProjects || getFeatures().standaloneAgents || searchOpen || Boolean(searchQuery)
   const actions = <>
+    {getFeatures().standaloneAgents && (
+      <button className="action-btn action-btn--icon" onClick={() => openDialog('add-agent')} aria-label="New Agent" title="New Agent">
+        <BotIcon />
+      </button>
+    )}
     {hasProjects && (
       <button className="action-btn action-btn--icon" onClick={() => openDialog('new-session')}
         aria-label="New session" title="New session (Ctrl+N)">
@@ -19,11 +24,6 @@ export function ActionBar({ collapsed }: { collapsed: boolean }) {
       <button className="action-btn action-btn--icon" onClick={() => openDialog('add-project')}
         aria-label="Add project" title="Add project (Ctrl+P)">
         <FolderPlusIcon />
-      </button>
-    )}
-    {getFeatures().standaloneAgents && (
-      <button className="action-btn action-btn--icon" onClick={() => openDialog('add-agent')} aria-label="New Agent" title="New Agent">
-        <BotIcon />
       </button>
     )}
   </>
