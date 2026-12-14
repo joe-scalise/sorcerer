@@ -13,11 +13,12 @@ import { WorktreeService } from './services/worktree-service'
 import { FileWatcherService } from './services/file-watcher-service'
 import { PopoutService } from './services/popout-service'
 import { getProviderRunner } from './services/provider-runners'
+import { persistSessionExit } from './services/session-exit'
 import { registerIPC, getGlobalApiServer } from './ipc/handlers'
 import { UpdateService } from './services/update-service'
 import { flushUpdateDrafts } from './services/update-restart'
 import { waitForUpdateTasks } from './services/wait-for-update-tasks'
-import { syncWorktrees, checkResumeFailed, canRecoverSessionByCwd, persistCodexSessionIdentity, markSessionResumeState, reconcileCodexSessions, persistSessionExitSummary, resolveSessionWorkingDirectory, resolveCodexExitThreadIdentity, codexThreadBelongsToCwd } from './ipc/shared-handlers'
+import { syncWorktrees, checkResumeFailed, canRecoverSessionByCwd, persistCodexSessionIdentity, markSessionResumeState, reconcileCodexSessions, resolveSessionWorkingDirectory, resolveCodexExitThreadIdentity, codexThreadBelongsToCwd } from './ipc/shared-handlers'
 import { AgentOrchestrator } from './services/agent-orchestrator'
 import { cancelProviderRefresh, refreshProviders as refreshProviderRegistry } from './services/provider-registry'
 import { isExternalWebUrl, secureWindowContents } from './window-security'
@@ -382,24 +383,13 @@ async function createWindow(): Promise<void> {
       session = dbService.getSession(sessionId)
       const agent = session ? null : dbService.getAgent(sessionId)
 
-      if (session && session.status !== 'archived' && session.status !== 'deleted') {
-        dbService.updateSession(sessionId, { status: 'idle', pid: null })
+      if (session) {
+        persistSessionExit(dbService, session, scrollbackText, exitCode,
+          getProviderRunner(session.provider || 'claude').sessionBackend,
+          () => resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
+        )
       } else if (agent) {
         dbService.updateAgent(sessionId, { status: 'idle', pid: null })
-      }
-
-      if (session) {
-        persistSessionExitSummary(dbService, sessionId, scrollbackText, exitCode)
-        const backend = getProviderRunner(session.provider || 'claude').sessionBackend
-        if (backend && session.type !== 'quick-terminal') {
-          const cwd = resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
-          const valid = !!cwd && backend.validate(session.provider_session_id, cwd)
-          dbService.updateSession(sessionId, {
-            resume_status: valid ? 'ready' : 'degraded',
-            resume_reason: valid ? null : `${backend.label} was not saved or no longer matches the working directory.`,
-            provider_session_validated_at: valid ? Math.floor(Date.now() / 1000) : null
-          })
-        }
       }
     } catch (err) {
       console.error(`[pty-exit] ${sessionId}: failed to persist exit state`, err)

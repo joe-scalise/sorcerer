@@ -36,6 +36,8 @@ Requires a supported AI CLI tool installed, such as [Claude Code](https://docs.a
 
 ## Features
 
+- **Workspace** — Click Workspace in the title bar to filter sessions by project and status. Review highlights idle sessions with nonzero exits or known resume warnings. With no split open, choose Pair sessions, pick the left and right sessions, then open the split. Neither session is restarted.
+- **Quick switch** — Press Ctrl+K and type a project, session, branch, provider or model. Combine terms to narrow the list. Use the arrow keys and Enter to open a result. Escape clears the query, then closes search.
 - **Multi-session management** — Run multiple AI agent sessions side-by-side with persistent terminals
 - **Project & worktree isolation** — Automatically create git worktrees so each session works in its own branch
 - **Split view** — View and interact with multiple sessions simultaneously. Use a panel's menu → **Expand horizontally** or **Expand vertically** to extend it across a neighboring split while keeping the other panels visible. Available directions depend on the surrounding layout.

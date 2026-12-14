@@ -40,7 +40,7 @@ function AgentQTItem({ session, isActive }: { session: Session; isActive: boolea
     >
       <ShellPromptIcon className="tree-icon tree-icon--quick-terminal" />
       <span className="tree-label">{session.name}</span>
-      <button className="tree-item-actions" onClick={handleMoreClick}>
+      <button className="tree-item-actions" aria-label={`Actions for terminal ${session.name}`} onClick={handleMoreClick}>
         <MoreHorizontalIcon />
       </button>
       <StatusDot status={poppedOutSessionIds.has(session.id) && session.status === 'active' ? 'popped-out' : session.status} />
@@ -48,7 +48,7 @@ function AgentQTItem({ session, isActive }: { session: Session; isActive: boolea
   )
 }
 
-function AgentNotesItem({ agentId }: { agentId: string }) {
+function AgentNotesItem({ agentId, parentName }: { agentId: string; parentName: string }) {
   const { splitRight, setFocusedPanel, setPanelSession, splitRoot, focusedPanelId, openContextMenu } = useUIStore()
   const notePanelId = `quicknotes:agent:${agentId}`
 
@@ -107,7 +107,7 @@ function AgentNotesItem({ agentId }: { agentId: string }) {
     >
       <NotesIcon className="tree-icon tree-icon--quick-terminal" />
       <span className="tree-label">Notes</span>
-      <button className="tree-item-actions" onClick={handleMoreClick}>
+      <button className="tree-item-actions" aria-label={`Notes actions for ${parentName}`} onClick={handleMoreClick}>
         <MoreHorizontalIcon />
       </button>
     </div>
@@ -278,7 +278,7 @@ function AgentItem({ agent, staggerClass, nested = false, nowSeconds }: { agent:
             {agent.mission && agent.schedule_minutes > 0 && agent.status !== 'active' && (
               <AgentCountdown agent={agent} nowSeconds={nowSeconds} />
             )}
-            <button className="tree-item-actions" onClick={handleMoreClick}>
+            <button className="tree-item-actions" aria-label={`Actions for agent ${agent.name}`} onClick={handleMoreClick}>
               <MoreHorizontalIcon />
             </button>
             <StatusDot status={poppedOutSessionIds.has(agent.id) && agent.status === 'active' ? 'popped-out' : agent.status} />
@@ -299,7 +299,7 @@ function AgentItem({ agent, staggerClass, nested = false, nowSeconds }: { agent:
         <div className={`tree-children-wrapper ${isExpanded ? 'tree-children-wrapper--open' : ''}`}>
           <div className="tree-children">
             {hasNotesPanel && (
-              <AgentNotesItem agentId={agent.id} />
+              <AgentNotesItem agentId={agent.id} parentName={agent.name} />
             )}
             {agentQTs.map((qt) => (
               <AgentQTItem
@@ -319,7 +319,6 @@ function AgentGroupItem({
   group,
   groupIndex,
   groupAgents,
-  filteredAgents,
   staggerClass,
   groupDragHandlers,
   groupDragState,
@@ -328,7 +327,6 @@ function AgentGroupItem({
   group: AgentGroup
   groupIndex: number
   groupAgents: Agent[]
-  filteredAgents: Agent[]
   staggerClass: string
   nowSeconds: number
   groupDragHandlers: {
@@ -422,10 +420,7 @@ function AgentGroupItem({
     }
   }
 
-  const visibleAgents = groupAgents.filter((a) => filteredAgents.includes(a))
-  const hasVisibleChildren = visibleAgents.length > 0
-  const isSearching = filteredAgents.length !== useAgentStore.getState().agents.length
-  if (visibleAgents.length === 0 && isSearching) return null
+  const hasVisibleChildren = groupAgents.length > 0
 
   return (
     <div className={`tree-group ${staggerClass}`}>
@@ -469,7 +464,7 @@ function AgentGroupItem({
         </div>
         <div className="tree-item-tail">
           {!isRenaming && (
-            <button className="tree-item-actions" onClick={handleMoreClick}>
+            <button className="tree-item-actions" aria-label={`Actions for agent group ${group.name}`} onClick={handleMoreClick}>
               <MoreHorizontalIcon />
             </button>
           )}
@@ -484,7 +479,7 @@ function AgentGroupItem({
       {hasVisibleChildren && (
         <div className={`tree-children-wrapper ${isExpanded ? 'tree-children-wrapper--open' : ''}`}>
           <div className="tree-children">
-            {visibleAgents.map((agent, i) => (
+            {groupAgents.map((agent, i) => (
               <AgentItem
                 key={agent.id}
                 agent={agent}
@@ -502,35 +497,25 @@ function AgentGroupItem({
 
 export function AgentTree() {
   const { agents, groups, addAgentGroup, reorderAgentGroups } = useAgentStore()
-  const { searchQuery, openDialog, expandedGroups, collapseAgents, setRenamingId, toggleGroup } = useUIStore()
+  const { openDialog, expandedGroups, collapseAgents, setRenamingId, toggleGroup } = useUIStore()
   const [groupDragIndex, setGroupDragIndex] = useState<number | null>(null)
   const [groupDropTarget, setGroupDropTarget] = useState<{ index: number; position: 'above' | 'below' } | null>(null)
   const [nowSeconds, setNowSeconds] = useState(() => Math.floor(Date.now() / 1000))
 
-  const query = searchQuery.toLowerCase().trim()
-  const isDragEnabled = !query
-
-  const filteredAgents = query
-    ? agents.filter((a) =>
-        a.name.toLowerCase().includes(query) ||
-        a.description.toLowerCase().includes(query)
-      )
-    : agents
-
   useEffect(() => {
-    const hasCountdowns = filteredAgents.some((agent) => agent.mission && agent.schedule_minutes > 0 && agent.status !== 'active')
+    const hasCountdowns = agents.some((agent) => agent.mission && agent.schedule_minutes > 0 && agent.status !== 'active')
     if (!hasCountdowns) return
     const interval = setInterval(() => {
       if (!useUIStore.getState().sidebarCollapsed) setNowSeconds(Math.floor(Date.now() / 1000))
     }, 1000)
     return () => clearInterval(interval)
-  }, [filteredAgents])
+  }, [agents])
 
-  if (agents.length === 0 && groups.length === 0 && !query) {
+  if (agents.length === 0 && groups.length === 0) {
     return null
   }
 
-  const ungroupedAgents = filteredAgents.filter((a) => !a.group_id)
+  const ungroupedAgents = agents.filter((a) => !a.group_id)
   const agentGroupIds = groups.map((g) => g.id)
   const hasAnyExpanded = agentGroupIds.some((id) => expandedGroups.has(id))
 
@@ -549,7 +534,6 @@ export function AgentTree() {
   }
 
   const handleGroupDragStart = (e: React.DragEvent, index: number) => {
-    if (!isDragEnabled) { e.preventDefault(); return }
     const group = groups[index]
     e.dataTransfer.setData('application/x-agent-group-reorder', String(index))
     e.dataTransfer.setData('application/x-agent-group-id', group.id)
@@ -558,7 +542,7 @@ export function AgentTree() {
   }
 
   const handleGroupDragOver = (e: React.DragEvent, index: number) => {
-    if (!isDragEnabled || groupDragIndex === null) return
+    if (groupDragIndex === null) return
     e.preventDefault()
     e.dataTransfer.dropEffect = 'move'
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
@@ -603,62 +587,55 @@ export function AgentTree() {
       <div className="section-header" onContextMenu={handleSectionContextMenu}>
         <span className="section-label">Agents</span>
         <div className="section-header__actions">
-          <span className="section-count">{filteredAgents.length}</span>
+          <span className="section-count">{agents.length}</span>
           {hasAnyExpanded && (
-            <button className="section-collapse-btn" onClick={(e) => { e.stopPropagation(); collapseAgents(agentGroupIds) }} title="Collapse all">
+            <button className="section-collapse-btn" aria-label="Collapse all agent groups" onClick={(e) => { e.stopPropagation(); collapseAgents(agentGroupIds) }} title="Collapse all">
               <ChevronsCollapseIcon />
             </button>
           )}
           <button
             className="section-add-btn"
             onClick={handleCreateGroup}
-            title="New Group"
+            aria-label="New agent group" title="New Group"
           >
             <FolderPlusIcon />
           </button>
           <button
             className="section-add-btn"
             onClick={(e) => { e.stopPropagation(); openDialog('add-agent') }}
-            title="Add Agent"
+            aria-label="Add agent" title="Add Agent"
           >
             <PlusIcon />
           </button>
         </div>
       </div>
 
-      {(filteredAgents.length > 0 || groups.length > 0) ? (
-        <div className="tree" onDragLeave={() => setGroupDropTarget(null)}>
-          {ungroupedAgents.map((agent, i) => (
-            <AgentItem
-              key={agent.id}
-              agent={agent}
-              nested={false}
+      <div className="tree" onDragLeave={() => setGroupDropTarget(null)}>
+        {ungroupedAgents.map((agent, i) => (
+          <AgentItem
+            key={agent.id}
+            agent={agent}
+            nested={false}
+            nowSeconds={nowSeconds}
+            staggerClass={`stagger-${Math.min(i + 4, 10)}`}
+          />
+        ))}
+        {groups.map((group, gi) => {
+          const groupAgents = agents.filter((a) => a.group_id === group.id)
+          return (
+            <AgentGroupItem
+              key={group.id}
+              group={group}
+              groupIndex={gi}
+              groupAgents={groupAgents}
+              staggerClass={`stagger-${Math.min(gi + 4, 10)}`}
+              groupDragHandlers={groupDragHandlers}
+              groupDragState={groupDragState}
               nowSeconds={nowSeconds}
-              staggerClass={`stagger-${Math.min(i + 4, 10)}`}
             />
-          ))}
-          {groups.map((group, gi) => {
-            const groupAgents = agents.filter((a) => a.group_id === group.id)
-            return (
-              <AgentGroupItem
-                key={group.id}
-                group={group}
-                groupIndex={gi}
-                groupAgents={groupAgents}
-                filteredAgents={filteredAgents}
-                staggerClass={`stagger-${Math.min(gi + 4, 10)}`}
-                groupDragHandlers={groupDragHandlers}
-                groupDragState={groupDragState}
-                nowSeconds={nowSeconds}
-              />
-            )
-          })}
-        </div>
-      ) : query ? (
-        <div className="empty-state empty-state--compact">
-          <p className="empty-state-text">No agents match "{searchQuery}"</p>
-        </div>
-      ) : null}
+          )
+        })}
+      </div>
     </div>
   )
 }

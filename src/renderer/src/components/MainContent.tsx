@@ -1,5 +1,6 @@
 import { useCallback, useRef, useEffect, useState } from 'react'
 import { getApi } from '../api/client'
+import { WorkspaceButton, WorkspaceOverview } from './WorkspaceOverview'
 import { Updates } from './Updates'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useProjectStore } from '../stores/useProjectStore'
@@ -26,7 +27,12 @@ function IdleSessionPanel({ session }: { session: Session }) {
   const [showDiagnostics, setShowDiagnostics] = useState(false)
 
   useEffect(() => {
-    getApi().session.resumeHealth(session.id).then(setResumeHealth).catch(() => setResumeHealth(null))
+    let current = true
+    setResumeHealth(null)
+    getApi().session.resumeHealth(session.id).then(health => {
+      if (current) setResumeHealth(health)
+    }).catch(() => { /* The main process revalidates before resuming. */ })
+    return () => { current = false }
   }, [
     session.id,
     session.worktree_path,
@@ -40,7 +46,12 @@ function IdleSessionPanel({ session }: { session: Session }) {
 
   useEffect(() => {
     if (!showDiagnostics) return
-    getApi().session.diagnostics(session.id).then(setDiagnostics).catch(() => setDiagnostics(null))
+    let current = true
+    setDiagnostics(null)
+    getApi().session.diagnostics(session.id).then(result => {
+      if (current) setDiagnostics(result)
+    }).catch(() => { /* Diagnostics are optional. */ })
+    return () => { current = false }
   }, [session.id, showDiagnostics])
 
   const canResume = resumeHealth?.canResume ?? true
@@ -58,7 +69,7 @@ function IdleSessionPanel({ session }: { session: Session }) {
     <div className="terminal-placeholder">
       <TerminalIcon className="terminal-placeholder-icon" />
       <div className="terminal-placeholder-text">
-        Session <strong>{session.name}</strong> has ended.
+        Session <strong>{session.name}</strong> has ended{session.last_exit_code != null && session.last_exit_code !== 0 ? ' with exit code ' + session.last_exit_code : ''}.
       </div>
       {resumeHint && (
         <div className="terminal-placeholder-hint">
@@ -67,6 +78,7 @@ function IdleSessionPanel({ session }: { session: Session }) {
       )}
       <button
         className="terminal-info-btn"
+        aria-expanded={showDiagnostics}
         onClick={() => setShowDiagnostics((current) => !current)}
       >
         {showDiagnostics ? 'Hide session info' : 'Session info'}
@@ -206,7 +218,13 @@ function IdleAgentPanel({ agent }: { agent: Agent }) {
   )
 }
 
-function TerminalPanel({ session, agent, particlesEnabled, isFocused = true }: { session: Session | undefined; agent: Agent | undefined; particlesEnabled?: boolean; isFocused?: boolean }) {
+function TerminalPanel({ session, agent, particlesEnabled, isFocused = true, isFocusOverlay }: {
+  session: Session | undefined
+  agent: Agent | undefined
+  particlesEnabled?: boolean
+  isFocused?: boolean
+  isFocusOverlay?: boolean
+}) {
   const activeItem = session || agent
 
   if (!activeItem) {
@@ -242,10 +260,10 @@ function TerminalPanel({ session, agent, particlesEnabled, isFocused = true }: {
   if (activeItem.status === 'idle') {
     if (session?.type === 'quick-terminal') return <IdleQuickTerminalPanel session={session} />
     if (agent) return <IdleAgentPanel agent={agent} />
-    return <IdleSessionPanel session={session!} />
+    return <IdleSessionPanel key={session!.id} session={session!} />
   }
 
-  return <TerminalView sessionId={activeItem.id} pid={activeItem.pid} isFocused={isFocused} />
+  return <TerminalView sessionId={activeItem.id} pid={activeItem.pid} isFocused={isFocused} isFocusOverlay={isFocusOverlay} />
 }
 
 function SplitDivider({ direction, onDrag }: { direction: 'horizontal' | 'vertical'; onDrag: (ratio: number) => void }) {
@@ -369,7 +387,7 @@ function FocusModeOverlay({
           {quickNotes ? (
             <QuickNotesPanel panelSessionId={sessionId} />
           ) : (
-            <TerminalPanel session={session} agent={agent} isFocused particlesEnabled={false} />
+            <TerminalPanel session={session} agent={agent} isFocused isFocusOverlay particlesEnabled={false} />
           )}
         </div>
       </div>
@@ -858,6 +876,7 @@ export function MainContent() {
         {particles.enabled && hasActiveSessions && !showingEmptyState && (
           <ParticleCanvas count={15} brightness={particles.intensity} />
         )}
+        {!showingEmptyState && <WorkspaceButton />}
       </div>
       <Updates />
 
@@ -908,7 +927,7 @@ export function MainContent() {
           <TerminalPanel session={activeSession} agent={activeAgent} particlesEnabled={particles.enabled} />
         </div>
       ) : (
-        <TerminalPanel session={activeSession} agent={activeAgent} particlesEnabled={particles.enabled} />
+        <WorkspaceOverview />
       )}
       {focusModeSessionId && (
         <FocusModeOverlay sessionId={focusModeSessionId} onClose={exitFocusMode} />

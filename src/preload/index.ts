@@ -1,3 +1,4 @@
+import type { SessionResumeHealth } from '../shared/resume-health'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { UpdateAPI, UpdateState } from '../shared/update'
 import type { InboxCreateInput, InboxUpdateInput, InboxItem } from '../shared/inbox'
@@ -61,12 +62,8 @@ const api = {
     delete: (sessionId: string) => ipcRenderer.invoke('session:delete', sessionId),
     restart: (sessionId: string) => ipcRenderer.invoke('session:restart', sessionId),
     resume: (sessionId: string) => ipcRenderer.invoke('session:resume', sessionId),
-    resumeHealth: (sessionId: string) => ipcRenderer.invoke('session:resume-health', sessionId) as Promise<{
-      canResume: boolean
-      level: 'ok' | 'warning'
-      reason: string | null
-      guidance: string[]
-    }>,
+    resumeHealth: (sessionId: string) => ipcRenderer.invoke('session:resume-health', sessionId) as Promise<SessionResumeHealth>,
+    resumeHealthBatch: (sessionIds: string[]) => ipcRenderer.invoke('session:resume-health-batch', sessionIds) as Promise<Array<SessionResumeHealth | null>>,
     diagnostics: (sessionId: string) => ipcRenderer.invoke('session:diagnostics', sessionId) as Promise<{
       sessionId: string
       provider: string

@@ -24,7 +24,7 @@ export function Sidebar() {
   const { pinned, togglePin } = useStatsPinned()
   const agents = useAgentStore((s) => s.agents)
   const agentGroups = useAgentStore((s) => s.groups)
-  const showAgentPane = getFeatures().standaloneAgents && (agents.length > 0 || agentGroups.length > 0 || searchQuery.trim().length > 0)
+  const showAgentPane = getFeatures().standaloneAgents && (agents.length > 0 || agentGroups.length > 0)
 
   const SNAP_THRESHOLD = 120
   const DEFAULT_WIDTH_SNAP = 20
@@ -147,7 +147,7 @@ export function Sidebar() {
       <ActionBar collapsed={sidebarCollapsed} />
       {sidebarCollapsed ? <CollapsedTree /> : <SearchBar />}
       {initialMode !== 'collapsed' && (
-        <div className="sidebar-content" ref={contentRef} hidden={sidebarCollapsed}>
+        <div className="sidebar-content" ref={contentRef} hidden={sidebarCollapsed || Boolean(searchQuery.trim())}>
           {showAgentPane && (
             <div className="sidebar-pane sidebar-pane--agents" style={{ height: liveAgentPaneHeight, minHeight: AGENT_PANE_MIN }}>
               <AgentTree />

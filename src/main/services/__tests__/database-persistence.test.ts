@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mockedHome = vi.hoisted(() => ({ path: '' }))
 vi.mock('os', () => ({ default: { homedir: () => mockedHome.path } }))
 import { DatabaseService } from '../database-service'
+import { persistSessionExit } from '../session-exit'
 
 describe('atomic database persistence', () => {
   let db: DatabaseService
@@ -39,6 +40,48 @@ describe('atomic database persistence', () => {
     expect(reopened.getSetting('persistence-test')).toBe('saved')
     reopened.close()
   }
+
+  it.each([true, false])('saves exit status, summary and validation in one flushed snapshot (valid=%s)', async valid => {
+    db.addProject('p', 'Project', '/repo')
+    db.addSession({ id: 's', project_id: 'p', name: 'Session', branch: 'main', worktree_path: '/repo' })
+    const session = db.updateSession('s', { pid: 42, provider_session_id: 'thread' })
+    const validate = vi.fn(() => valid)
+    const writes = vi.spyOn(fs, 'renameSync')
+    const flush = vi.spyOn(fs, 'fsyncSync')
+    persistSessionExit(db, session, '\x1b[32mcomplete\x1b[0m\r\n', 0, { label: 'Thread', validate }, () => '/repo')
+    expect(validate).toHaveBeenCalledWith('thread', '/repo')
+    expect(flush).toHaveBeenCalledOnce()
+    expect(writes).toHaveBeenCalledOnce()
+    const reopened = new DatabaseService()
+    await reopened.ensureReady()
+    expect(reopened.getSession('s')).toMatchObject({
+      status: 'idle', pid: null, last_output_tail: 'complete', last_exit_code: 0, last_exited_at: expect.any(Number),
+      resume_status: valid ? 'ready' : 'degraded',
+      resume_reason: valid ? null : expect.stringContaining('Thread'),
+      provider_session_validated_at: valid ? expect.any(Number) : null
+    })
+    reopened.close()
+  })
+
+  it('persists the exit before surfacing a backend validation error', () => {
+    db.addProject('p', 'Project', '/repo')
+    const session = db.addSession({ id: 's', project_id: 'p', name: 'Session', branch: 'main', worktree_path: '/repo' })
+    const writes = vi.spyOn(fs, 'renameSync')
+    expect(() => persistSessionExit(db, session, 'error', 17, {
+      label: 'Thread', validate: () => { throw new Error('validation failed') }
+    }, () => '/repo')).toThrow('validation failed')
+    expect(writes).toHaveBeenCalledOnce()
+    expect(db.getSession('s')).toMatchObject({ status: 'idle', pid: null, last_exit_code: 17, last_output_tail: 'error' })
+  })
+
+  it.each(['archived', 'deleted'])('keeps a %s terminal closed and saves its shorter output tail', status => {
+    db.addProject('p', 'Project', '/repo')
+    const session = db.addSession({ id: 's', project_id: 'p', name: 'Shell', branch: 'main', worktree_path: '/repo', type: 'quick-terminal', status })
+    const cwd = vi.fn(() => '/repo')
+    persistSessionExit(db, session, 'a'.repeat(1500), 1, { label: 'Thread', validate: () => true }, cwd)
+    expect(cwd).not.toHaveBeenCalled()
+    expect(db.getSession('s')).toMatchObject({ status, last_exit_code: 1, last_output_tail: 'a'.repeat(1200) })
+  })
 
   it('recovers stale PTYs in one snapshot and skips writes on a clean startup', async () => {
     db.addProject('p', 'Project', '/repo')

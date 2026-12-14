@@ -907,7 +907,10 @@ body {
 .tree-meta-text {
   font-size: 10px;
   font-family: var(--font-mono);
-  color: var(--text-muted);
+  color: var(--text-secondary);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -1894,7 +1897,7 @@ body {
 
 .terminal-placeholder-text {
   font-size: 14.5px;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   text-align: center;
   line-height: 1.6;
 }
@@ -4960,7 +4963,7 @@ button:focus-visible,
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font: inherit;
   font-size: 14.5px;
   line-height: 1.6;
@@ -4969,7 +4972,7 @@ button:focus-visible,
 }
 
 .terminal-info-btn:hover {
-  color: var(--text-muted);
+  color: var(--text-primary);
 }
 
 .terminal-diagnostics {

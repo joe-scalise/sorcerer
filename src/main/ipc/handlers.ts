@@ -61,6 +61,7 @@ import {
   getNetworkIp,
   hasClaudeConversation,
   getSessionResumeHealth,
+  getSessionResumeHealthBatch,
   getSessionDiagnostics,
   listProviderSubAgents,
   loadQuickNote,
@@ -495,6 +496,10 @@ export function registerIPC(
 
   ipcMain.handle('session:resume-health', (_event, sessionId: string) => {
     return getSessionResumeHealth(services, sessionId)
+  })
+
+  ipcMain.handle('session:resume-health-batch', (_event, sessionIds: unknown) => {
+    return getSessionResumeHealthBatch(services, sessionIds)
   })
 
   ipcMain.handle('session:diagnostics', (_event, sessionId: string) => {

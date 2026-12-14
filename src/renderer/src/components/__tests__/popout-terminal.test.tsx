@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { PopoutTerminal } from '../../PopoutApp'
 import { TerminalView, disposeTerminal } from '../TerminalView'
+import { MainContent } from '../MainContent'
+import { useUIStore } from '../../stores/useUIStore'
 import { useSessionStore } from '../../stores/useSessionStore'
 import { useAgentStore } from '../../stores/useAgentStore'
 import type { Agent, Session } from '../../types'
@@ -23,7 +25,8 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   cols = 80
   rows = 24
   loadAddon = vi.fn()
-  open = vi.fn()
+  element = document.createElement('div')
+  open = vi.fn((parent: HTMLElement) => parent.appendChild(this.element))
   write = vi.fn()
   writeln = vi.fn()
   focus = vi.fn()
@@ -34,6 +37,9 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   constructor() { mocks.instances.push(this) }
 } }))
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = vi.fn() } }))
+vi.mock('../Updates', () => ({ Updates: () => null }))
+vi.mock('../OrphanWorkspaceBanner', () => ({ OrphanWorkspaceBanner: () => null }))
+vi.mock('../ParticleCanvas', () => ({ ParticleCanvas: () => null }))
 vi.mock('../../api/client', () => ({ getApi: () => ({
   settings: { get: mocks.settings },
   session: { resume: mocks.resume },
@@ -68,11 +74,51 @@ afterEach(() => {
   act(() => root.unmount())
   disposeTerminal('keyboard-test')
   disposeTerminal('background')
-  useSessionStore.setState({ sessions: [] })
+  useSessionStore.setState({ sessions: [], activeSessionId: null })
+  useUIStore.setState({ splitRoot: null, focusedPanelId: null, focusModeSessionId: null })
   useAgentStore.setState({ agents: [] })
   host.remove()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it.each([false, true])('returns the same live terminal and its resize handling after Focus Mode (split=%s)', async (split) => {
+  const id = 'keyboard-test'
+  useSessionStore.setState({
+    sessions: [{ id, name: 'Workspace', status: 'active', pid: 42 } as Session],
+    activeSessionId: id
+  })
+  if (split) useUIStore.setState({
+    focusedPanelId: 'left',
+    splitRoot: { type: 'split', id: 'root', direction: 'horizontal', ratio: 0.5, children: [
+      { type: 'leaf', id: 'left', sessionId: id },
+      { type: 'leaf', id: 'right', sessionId: null }
+    ] }
+  })
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: HTMLElement) {
+      if (target.classList.contains('terminal-xterm')) {
+        this.callback([{ contentRect: { width: 640, height: 400 } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+      }
+    }
+    disconnect() {}
+  })
+  await act(async () => root.render(<MainContent />))
+  const terminal = mocks.instances[0]
+  const pane = host.querySelector('.split-panel')!
+  expect(pane.contains(terminal.element)).toBe(true)
+  act(() => useUIStore.getState().enterFocusMode(id))
+  expect(host.querySelector('.focus-mode-overlay')?.contains(terminal.element)).toBe(true)
+  mocks.resize.mockClear()
+  act(() => host.querySelector<HTMLButtonElement>('.focus-mode-shell__close')!.click())
+  expect(pane.contains(terminal.element)).toBe(true)
+  expect(mocks.resize).toHaveBeenCalledExactlyOnceWith(id, 80, 24)
+  expect(mocks.instances).toHaveLength(1)
+  expect(terminal.open).toHaveBeenCalledOnce()
+  expect(mocks.unsubscribe).not.toHaveBeenCalled()
+  terminal.onData.mock.calls[0][0]('hello')
+  expect(mocks.write).toHaveBeenCalledExactlyOnceWith(id, 'hello')
 })
 
 it('releases a background terminal on exit while the current session stays interactive', async () => {
@@ -85,7 +131,10 @@ it('releases a background terminal on exit while the current session stays inter
   const backgroundExit = mocks.exit!
   await act(async () => root.render(<TerminalView sessionId="keyboard-test" />))
   expect(finished.dispose).not.toHaveBeenCalled()
-  act(() => backgroundExit(0))
+  const beforeExit = Math.floor(Date.now() / 1000)
+  act(() => backgroundExit(17))
+  expect(useSessionStore.getState().sessions[0].last_exit_code).toBe(17)
+  expect(useSessionStore.getState().sessions[0].last_exited_at).toBeGreaterThanOrEqual(beforeExit)
   expect(finished.dispose).toHaveBeenCalledOnce()
   expect(mocks.unsubscribe).toHaveBeenCalledTimes(2)
   expect(mocks.instances[1].dispose).not.toHaveBeenCalled()

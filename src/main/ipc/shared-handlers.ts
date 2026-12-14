@@ -1,3 +1,4 @@
+import { MAX_RESUME_HEALTH_BATCH, type SessionResumeHealth } from '../../shared/resume-health'
 import { getFeatureFlags, requireStandaloneAgents } from '../services/features'
 import { v4 as uuidv4 } from 'uuid'
 import path from 'path'
@@ -11,7 +12,6 @@ import { PTYService } from '../services/pty-service'
 import { DatabaseService } from '../services/database-service'
 import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
-import { getTerminalOutputTail } from '../services/terminal-output-utils'
 import { getProviderRunner, getProviderRunners } from '../services/provider-runners'
 import { getDefaultProviderId, listProviders as listProviderRegistry, refreshProviders as refreshProviderRegistry, resolveLaunchModel } from '../services/provider-registry'
 import { isSafeAutomaticallyAdvertisedIpv4 } from '../server/remote-network'
@@ -425,35 +425,66 @@ function isHeuristicCodexThreadSource(source: string | null | undefined): boolea
   return source === 'cwd-recovery' || source === 'resume-discovery'
 }
 
+function directoryKey(session: any): string {
+  return JSON.stringify([String(session.provider || 'claude'), normalizeComparablePath(session.worktree_path)])
+}
+
+function indexSessionDirectories(db: DatabaseService) {
+  const occupants = new Map<string, Set<string>>()
+  for (const candidate of db.listSessions()) {
+    if (!candidate?.worktree_path || candidate.type === 'quick-terminal' ||
+        candidate.status === 'deleted' || candidate.status === 'archived') continue
+    const key = directoryKey(candidate)
+    const ids = occupants.get(key) ?? new Set<string>()
+    ids.add(candidate.id)
+    occupants.set(key, ids)
+  }
+  return occupants
+}
+
+function canRecoverInDirectory(occupants: Map<string, Set<string>>, session: any): boolean {
+  if (!session?.worktree_path) return false
+  const ids = occupants.get(directoryKey(session))
+  return !ids || (ids.size === 1 && ids.has(session.id))
+}
+
 export function canRecoverSessionByCwd(db: DatabaseService, session: any): boolean {
-  const cwd = session?.worktree_path as string | undefined
-  if (!cwd) return false
-  const provider = String(session?.provider || 'claude')
+  if (!session?.worktree_path) return false
+  return canRecoverInDirectory(indexSessionDirectories(db), session)
+}
 
-  const normalizedCwd = normalizeComparablePath(cwd)
-  const otherSessionsUsingCwd = db.listSessions().filter((candidate: any) => {
-    if (!candidate || candidate.id === session.id) return false
-    if (candidate.status === 'deleted' || candidate.status === 'archived') return false
-    if (candidate.type === 'quick-terminal') return false
-    const candidateProvider = String(candidate.provider || 'claude')
-    if (candidateProvider !== provider) return false
-    const candidateCwd = candidate.worktree_path as string | undefined
-    if (!candidateCwd) return false
-    return normalizeComparablePath(candidateCwd) === normalizedCwd
-  })
+// Sidebar checks share a snapshot only within this request. Resume itself
+// always rechecks the current session and its siblings before launching.
+export async function getSessionResumeHealthBatch(
+  services: Pick<HandlerServices, 'db' | 'pty'>,
+  ids: unknown
+): Promise<Array<SessionResumeHealth | null>> {
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_RESUME_HEALTH_BATCH ||
+      Array.from(ids).some(id => typeof id !== 'string' || !id.trim() || id.length > 256) ||
+      new Set(ids).size !== ids.length) {
+    throw new Error('Invalid resume health batch')
+  }
 
-  return otherSessionsUsingCwd.length === 0
+  let occupants: ReturnType<typeof indexSessionDirectories> | undefined
+  const canRecover = (session: any) =>
+    canRecoverInDirectory(occupants ??= indexSessionDirectories(services.db), session)
+  const results: Array<SessionResumeHealth | null> = []
+  // Bound concurrent provider reads and let Electron handle input between
+  // groups, including when the individual checks complete synchronously.
+  for (let i = 0; i < ids.length; i += 4) {
+    if (i) await new Promise<void>(resolve => setImmediate(resolve))
+    results.push(...await Promise.all(ids.slice(i, i + 4).map(id =>
+      getSessionResumeHealth(services, id, canRecover).catch(() => null)
+    )))
+  }
+  return results
 }
 
 export async function getSessionResumeHealth(
   { db, pty }: Pick<HandlerServices, 'db' | 'pty'>,
-  sessionId: string
-): Promise<{
-  canResume: boolean
-  level: 'ok' | 'warning'
-  reason: string | null
-  guidance: string[]
-}> {
+  sessionId: string,
+  canRecover = (session: any) => canRecoverSessionByCwd(db, session)
+): Promise<SessionResumeHealth> {
   const session = db.getSession(sessionId)
   if (!session) {
     return {
@@ -495,7 +526,7 @@ export async function getSessionResumeHealth(
     if (claudeSessionId && claudeSessionExists(cwd, claudeSessionId)) {
       return { canResume: true, level: 'ok', reason: null, guidance: [] }
     }
-    if (!canRecoverSessionByCwd(db, session)) {
+    if (!canRecover(session)) {
       return {
         canResume: false,
         level: 'warning',
@@ -627,22 +658,6 @@ export function getSessionDiagnostics(
     lastExitCode: (session.last_exit_code as number | null | undefined) ?? null,
     lastExitedAt: (session.last_exited_at as number | null | undefined) ?? null
   }
-}
-
-export function persistSessionExitSummary(
-  db: DatabaseService,
-  sessionId: string,
-  output: string,
-  exitCode: number
-): void {
-  const session = db.getSession(sessionId)
-  if (!session) return
-
-  db.updateSession(sessionId, {
-    last_output_tail: getTerminalOutputTail(output, session.type === 'quick-terminal' ? 1200 : 4000) || null,
-    last_exit_code: exitCode,
-    last_exited_at: Math.floor(Date.now() / 1000)
-  })
 }
 
 export function markSessionResumeState(
