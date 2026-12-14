@@ -172,6 +172,22 @@ it('keeps the previous conversation when a replacement terminal cannot spawn', a
   expect(pty.spawn.mock.calls.at(-1)[2].args).toContain(`--resume=${previousId}`)
 })
 
+it('returns the connected PID and keeps a pinned conversation after an asynchronous launch failure', async () => {
+  let pid: number | undefined
+  pty.getPid = () => pid
+  pty.spawn.mockImplementationOnce(async () => {
+    await Promise.resolve()
+    pid = 543
+  })
+  const session = await createSession(services, 'project', 'Work', true, false, false, 'copilot')
+  expect(session.pid).toBe(543)
+  expect(db.getSession(session.id).pid).toBe(543)
+  const prior = session.provider_session_id
+  pty.spawn.mockRejectedValueOnce(new Error('The terminal failed to start (exit 2).'))
+  await expect(restartSession(services, session.id)).rejects.toThrow('failed to start')
+  expect(db.getSession(session.id).provider_session_id).toBe(prior)
+})
+
 it('stops a new terminal when its running state cannot be saved', async () => {
   const session = await createSession(services, 'project', 'Work', true, false, false, 'copilot')
   db.updateSession = () => { throw new Error('Disk full') }

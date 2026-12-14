@@ -55,26 +55,7 @@ async function run() {
     reopened.close()
     if (value !== 'persistent') throw new Error('SQLite persistence round trip failed')
 
-    await new Promise((resolve, reject) => {
-      const windows = process.platform === 'win32'
-      const terminal = pty.spawn(windows ? (process.env.ComSpec || 'cmd.exe') : '/bin/sh', windows ? ['/d', '/q'] : [], {
-        name: 'xterm-256color', cols: 80, rows: 24, cwd: temporary, env: process.env
-      })
-      let output = ''
-      const timeout = setTimeout(() => {
-        terminal.kill()
-        reject(new Error('PTY did not exit within 15 seconds'))
-      }, 15000)
-      terminal.onData((data) => { output += data })
-      terminal.onExit(({ exitCode }) => {
-        clearTimeout(timeout)
-        if (exitCode !== 0 || !output.includes('SORCERER_PTY_OK')) {
-          reject(new Error(`PTY echo/exit failed (exit ${exitCode})`))
-        } else resolve()
-      })
-      terminal.resize(100, 30)
-      terminal.write(windows ? 'echo SORCERER_PTY_OK\r\nexit\r\n' : "printf 'SORCERER_PTY_OK\\n'\nexit\n")
-    })
+    await checkTerminals(pty, temporary)
     console.log(`Native smoke passed: Sorcerer ${pkg.version}, Electron ${process.versions.electron}, ${process.platform}/${process.arch}; PTY input/resize/output/exit and SQLite WASM persistence`)
   } finally {
     // Only remove the exact temporary directory allocated by this invocation.
@@ -83,5 +64,56 @@ async function run() {
     if (path.dirname(resolved) === parent && path.basename(resolved).startsWith('sorcerer-native-smoke-')) {
       fs.rmSync(resolved, { recursive: true, force: true })
     }
+  }
+}
+
+async function checkTerminals(pty, cwd) {
+  const windows = process.platform === 'win32'
+  const count = windows ? 4 : 1
+  const active = new Map()
+  let timeout
+  try {
+    await new Promise((resolve, reject) => {
+      let ready = 0
+      timeout = setTimeout(() => reject(new Error(`PTY timeout after 15s (${ready}/${count} ready, ${active.size} active)`)), 15000)
+      for (let i = 0; i < count; i++) {
+        const marker = `SORCERER_PTY_OK_${i}`
+        const code = windows ? 11 + i : 0
+        const terminal = pty.spawn(windows ? (process.env.ComSpec || 'cmd.exe') : '/bin/sh', windows ? ['/d', '/q'] : [], {
+          name: 'xterm-256color', cols: 80, rows: 24, cwd, env: { ...process.env, SMOKE_MARKER: marker }
+        })
+        active.set(terminal, code)
+        let output = ''
+        let seen = false
+        terminal.onExit(({ exitCode }) => {
+          active.delete(terminal)
+          if (ready !== count || exitCode !== code) {
+            reject(new Error(`PTY ${i} exited with ${exitCode}, expected ${code} after all markers`))
+          } else if (!active.size) resolve()
+        })
+        terminal.onData(data => {
+          if (seen) return
+          output += data
+          if (!output.includes(marker)) return
+          seen = true
+          if (++ready !== count || active.size !== count) return
+          // Exercise concurrent native exit callbacks. Write every exit in
+          // one turn, only after all four Windows shells have produced output.
+          try {
+            for (const [shell, expected] of active) shell.write(windows ? `exit ${expected}\r\n` : 'exit\n')
+          } catch (error) { reject(error) }
+        })
+        terminal.resize(100, 30)
+        // Only the shell's expanded output contains its unique marker.
+        terminal.write(windows ? 'echo %SMOKE_MARKER%\r\n' : 'printf "%s\\n" "$SMOKE_MARKER"\n')
+      }
+    })
+  } finally {
+    clearTimeout(timeout)
+    await Promise.all(Array.from(active.keys(), shell => new Promise(resolve => {
+      const deadline = setTimeout(resolve, 2000)
+      shell.onExit(() => { clearTimeout(deadline); resolve() })
+      try { shell.kill() } catch { /* May already be exiting. */ }
+    })))
   }
 }

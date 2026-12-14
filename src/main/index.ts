@@ -373,11 +373,11 @@ async function createWindow(): Promise<void> {
   })
 
   // Detect failed resumes (e.g. "No conversation found to continue")
-  ptyService.onExit((sessionId, exitCode, stopRequested) => {
+  ptyService.onExit((sessionId, exitCode, stopRequested, launched) => {
     liveIdentities.get(sessionId)?.stop()
     liveIdentities.delete(sessionId)
     const scrollbackText = ptyService.scrollback.getScrollback(sessionId)
-    const reason = checkResumeFailed(sessionId, scrollbackText, stopRequested)
+    const reason = checkResumeFailed(sessionId, scrollbackText, stopRequested || !launched)
     let session: any | undefined
     try {
       session = dbService.getSession(sessionId)
@@ -385,7 +385,7 @@ async function createWindow(): Promise<void> {
 
       if (session) {
         const saved = persistSessionExit(dbService, session, scrollbackText, exitCode,
-          getProviderRunner(session.provider || 'claude').sessionBackend,
+          launched ? getProviderRunner(session.provider || 'claude').sessionBackend : undefined,
           () => resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
         )
         if (saved) popoutService.publishSession(saved)
@@ -399,7 +399,7 @@ async function createWindow(): Promise<void> {
     }
 
     let persistenceTask: Promise<void> | undefined
-    if (session && session.provider === 'codex' && session.type !== 'quick-terminal') {
+    if (launched && session && session.provider === 'codex' && session.type !== 'quick-terminal') {
       const cwd = resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
       const allowCwdRecovery = canRecoverSessionByCwd(dbService, session)
       persistenceTask = (async () => {

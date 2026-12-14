@@ -187,7 +187,7 @@ export class AgentOrchestrator {
     console.log(`[orchestrator] Running agent: ${agent.name} (provider: ${providerId}, ${hasHistory ? 'continue' : 'fresh'})`)
 
     try {
-      this.pty.spawn(agentId, cwd, {
+      await this.pty.spawn(agentId, cwd, {
         command: runner.resolveBinary(), args, env: runner.getEnv(agentId)
       })
     } catch (error) {

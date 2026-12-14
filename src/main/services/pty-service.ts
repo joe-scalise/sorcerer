@@ -11,7 +11,7 @@ interface PTYSession {
   stopState: 'none' | 'requested' | 'timed-out'
 }
 
-type ExitListener = (sessionId: string, exitCode: number, stopRequested: boolean) => void | Promise<void>
+type ExitListener = (sessionId: string, exitCode: number, stopRequested: boolean, launched: boolean) => void | Promise<void>
 
 export class PTYService {
   private sessions: Map<string, PTYSession> = new Map()
@@ -98,7 +98,7 @@ export class PTYService {
     command?: string
     args?: string[]
     env?: Record<string, string>
-  }): void {
+  }): Promise<void> {
     if (this.spawnsBlocked) throw new Error('Sorcerer is preparing to restart. New terminals cannot start yet.')
     if (this.liveSessions.has(sessionId)) throw new Error('The previous terminal is still running or saving its exit state.')
     let file: string
@@ -135,7 +135,15 @@ export class PTYService {
     this.sessions.set(sessionId, session)
     this.liveSessions.set(sessionId, session)
 
-    ptyProcess.onData((data: string) => {
+    // ConPTY connects off the main thread. A newly created Windows terminal
+    // can have PID 0 until the output pipe connects. Keep the launch reserved
+    // and let its caller save the real PID and session identity before any
+    // output can update that identity, even for a command that exits at once.
+    let connecting = ptyProcess.pid > 0 ? undefined : this.waitForConnection(session)
+    const started = connecting?.ready ?? Promise.resolve()
+    if (connecting) void started.then(() => { connecting = undefined }, () => {})
+
+    const sendOutput = (data: string) => {
       if (session.processExited) return
       // Store in scrollback for pop-out replay
       this.scrollback.append(sessionId, data)
@@ -162,9 +170,20 @@ export class PTYService {
       }
 
       for (const listener of this.outputListeners) listener(sessionId, data)
+    }
+
+    ptyProcess.onData(data => {
+      if (!connecting) return sendOutput(data)
+      connecting.check()
+      void started.then(() => sendOutput(data), () => {})
     })
 
     ptyProcess.onExit(async ({ exitCode }) => {
+      if (connecting) {
+        connecting.check(exitCode)
+        // Failed launches must still deliver their native exit and cleanup.
+        await started.catch(() => {})
+      }
       if (session.processExited) return
       session.processExited = true
       // A closing window or one failing consumer must not skip persistence
@@ -190,10 +209,13 @@ export class PTYService {
         // Panel removal or window destruction owns the subscription lifetime.
       }
 
+      // Only a successful connection clears the gate. A failed spawn has no
+      // provider output or conversation to recover, even if its folder does.
+      const launched = !connecting
       const pending: Promise<void>[] = []
       for (const listener of [...this.exitListeners]) {
         try {
-          const task = listener(sessionId, exitCode, session.stopState !== 'none')
+          const task = listener(sessionId, exitCode, session.stopState !== 'none', launched)
           if (task) pending.push(task)
         } catch (error) {
           exitError ??= error instanceof Error ? error : new Error('A terminal exit handler failed.')
@@ -208,6 +230,41 @@ export class PTYService {
       finishExit(exitError)
       if (exitError) console.error(`[pty] Exit handler failed for ${sessionId}:`, exitError)
     })
+    return started
+  }
+
+  private waitForConnection(session: PTYSession) {
+    // A silent process gets a PID without producing output. Poll only until
+    // connection, allowing for node-pty's own five-second worker timeout.
+    const deadline = Date.now() + 6_000
+    let check!: (exitCode?: number) => void
+    const ready = new Promise<void>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout>
+      let settled = false
+      check = exitCode => {
+        if (settled) return
+        clearTimeout(timer)
+        if (this.sessions.get(session.sessionId) !== session) {
+          reject(new Error('The terminal was stopped during launch.'))
+        } else if (session.ptyProcess.pid > 0) {
+          resolve()
+        } else if (exitCode !== undefined) {
+          reject(new Error(`The terminal failed to start (exit ${exitCode}).`))
+        } else if (Date.now() >= deadline) {
+          settled = true
+          try {
+            this.requestStop(session)
+            reject(new Error('The terminal did not connect within 6 seconds.'))
+          } catch (error) { reject(error) }
+        } else {
+          timer = setTimeout(check, 10)
+          return
+        }
+        settled = true
+      }
+      check()
+    })
+    return { ready, check }
   }
 
   write(sessionId: string, data: string): void {
@@ -298,6 +355,6 @@ export class PTYService {
 
   getPid(sessionId: string): number | undefined {
     const session = this.sessions.get(sessionId)
-    return session?.ptyProcess.pid
+    return session?.ptyProcess.pid || undefined
   }
 }

@@ -1651,14 +1651,14 @@ export async function createSession(
     args.push('--session-id', claudeSessionId)
   }
 
-  pty.spawn(id, worktreePath, {
+  await pty.spawn(id, worktreePath, {
     command: runner.resolveBinary(),
     args,
     env: runner.getEnv(id)
   })
   const pid = pty.getPid(id)
   console.log(`[session:create] ${resolvedProvider} spawned, pid:`, pid)
-  if (pid) await persistTerminalLaunch(pty, id, () => db.updateSession(id, { pid }))
+  const launched = pid ? await persistTerminalLaunch(pty, id, () => db.updateSession(id, { pid })) : session
 
   // Enable Remote Control if requested (only if provider supports it via /remote-control)
   if (remoteControl && provider === 'claude') {
@@ -1673,25 +1673,25 @@ export async function createSession(
     })
   }
 
-  return session
+  return launched
 }
 
-export function spawnShell(
+export async function spawnShell(
   { db, pty }: HandlerServices,
   sessionId: string,
   cwd: string
-): { pid: number | undefined } {
+): Promise<{ pid: number | undefined }> {
   // Spawn a plain shell session (no worktree needed)
   if (db.getAgent(sessionId)) requireStandaloneAgents(db)
-  pty.spawn(sessionId, cwd)
+  await pty.spawn(sessionId, cwd)
   const pid = pty.getPid(sessionId)
   return { pid }
 }
 
-export function createQuickTerminal(
+export async function createQuickTerminal(
   { db, pty }: HandlerServices,
   sourceSessionId: string
-): any {
+): Promise<any> {
   const source = db.getSession(sourceSessionId)
   if (!source) throw new Error('Source session not found')
 
@@ -1721,13 +1721,9 @@ export function createQuickTerminal(
   })
 
   // Spawn plain shell (no command = default shell)
-  pty.spawn(id, source.worktree_path as string)
+  await pty.spawn(id, source.worktree_path as string)
   const pid = pty.getPid(id)
-  if (pid) {
-    db.updateSession(id, { pid })
-  }
-
-  return session
+  return pid ? persistTerminalLaunch(pty, id, () => db.updateSession(id, { pid })) : session
 }
 
 export function renameSession(
@@ -1906,7 +1902,7 @@ async function restartSessionProcess(
   if (session.type === 'quick-terminal') {
     assertLaunchTarget(db, pty, 'session', sessionId)
     // Quick terminal: spawn plain shell
-    pty.spawn(sessionId, cwd)
+    await pty.spawn(sessionId, cwd)
   } else {
     const provider = (session.provider as string) || 'claude'
     const resolvedModel = await resolveLaunchModel(db, provider, session.model as string)
@@ -1952,7 +1948,7 @@ async function restartSessionProcess(
     if (resolvedModel !== (session.model as string)) {
       updates.model = resolvedModel
     }
-    pty.spawn(sessionId, cwd, {
+    await pty.spawn(sessionId, cwd, {
       command: runner.resolveBinary(),
       args,
       env: runner.getEnv(sessionId)
@@ -2009,7 +2005,7 @@ async function resumeSessionProcess(
     assertLaunchTarget(db, pty, 'session', sessionId)
     // Quick terminal: just restart the shell
     console.log(`[session:resume] ${sessionId}: quick-terminal restart in ${cwd}`)
-    pty.spawn(sessionId, cwd)
+    await pty.spawn(sessionId, cwd)
   } else {
     const provider = (session.provider as string) || 'claude'
     const resolvedModel = await resolveLaunchModel(db, provider, session.model as string)
@@ -2137,7 +2133,7 @@ async function resumeSessionProcess(
       console.log(`[session:resume] ${sessionId}: provider=${provider} mode=history cwd=${cwd}`)
     }
 
-    pty.spawn(sessionId, cwd, {
+    await pty.spawn(sessionId, cwd, {
       command: runner.resolveBinary(),
       args,
       env: runner.getEnv(sessionId)
@@ -2469,7 +2465,7 @@ async function startAgentProcess(
     args.push('--session-id', claudeSessionId)
   }
 
-  pty.spawn(agentId, cwd, {
+  await pty.spawn(agentId, cwd, {
     command: runner.resolveBinary(),
     args,
     env: runner.getEnv(agentId)
@@ -2526,7 +2522,7 @@ async function resumeAgentProcess(
     trackResume(agentId)
   }
 
-  pty.spawn(agentId, cwd, {
+  await pty.spawn(agentId, cwd, {
     command: runner.resolveBinary(),
     args,
     env: runner.getEnv(agentId)
@@ -2587,7 +2583,7 @@ async function restartAgentProcess(
     args.push('--session-id', claudeSessionId)
   }
 
-  pty.spawn(agentId, cwd, {
+  await pty.spawn(agentId, cwd, {
     command: runner.resolveBinary(),
     args,
     env: runner.getEnv(agentId)
@@ -2603,10 +2599,10 @@ async function restartAgentProcess(
   return db.getAgent(agentId)
 }
 
-export function createAgentQuickTerminal(
+export async function createAgentQuickTerminal(
   { db, pty }: HandlerServices,
   agentId: string
-): { id: string; name: string; status: string; type: string; agentId: string; pid: number | null } {
+): Promise<{ id: string; name: string; status: string; type: string; agentId: string; pid: number | null }> {
   requireStandaloneAgents(db)
   const agent = db.getAgent(agentId)
   if (!agent) throw new Error('Agent not found')
@@ -2617,7 +2613,7 @@ export function createAgentQuickTerminal(
   const id = uuidv4()
   const name = `Terminal (${(agent.name as string)})`
 
-  pty.spawn(id, cwd)
+  await pty.spawn(id, cwd)
   const pid = pty.getPid(id)
 
   return { id, name, status: 'active', type: 'quick-terminal', agentId, pid: pid ?? null }

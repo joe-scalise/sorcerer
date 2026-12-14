@@ -11,6 +11,7 @@ import { PTYService } from '../services/pty-service'
 import { DatabaseService } from '../services/database-service'
 import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
+import { persistTerminalLaunch } from '../services/terminal-launch'
 import { isExternalWebUrl } from '../window-security'
 import { UpdateService, isTrustedUpdateSender } from '../services/update-service'
 import {
@@ -461,13 +462,9 @@ export function registerIPC(
     })
 
     // Spawn plain shell in project root
-    ptyService.spawn(id, project.path as string)
+    await ptyService.spawn(id, project.path as string)
     const pid = ptyService.getPid(id)
-    if (pid) {
-      dbService.updateSession(id, { pid })
-    }
-
-    return session
+    return pid ? persistTerminalLaunch(ptyService, id, () => dbService.updateSession(id, { pid })) : session
   })
 
   ipcMain.handle('session:rename', (_event, sessionId: string, newName: string) => {
