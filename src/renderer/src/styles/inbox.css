@@ -27,7 +27,7 @@
 .inbox-panel select option { background: var(--bg-root); color: var(--text-primary); }
 .inbox-header { display: flex; align-items: center; justify-content: space-between; padding: 15px 14px 12px 18px; }
 .inbox-header > div { display: flex; align-items: center; gap: 9px; }
-.inbox-header > div > svg { width: var(--sidebar-icon-size); height: var(--sidebar-icon-size); color: var(--accent); }
+.inbox-header > div > svg { width: var(--sidebar-icon-size); height: var(--sidebar-icon-size); color: var(--text-secondary); }
 .inbox-header-actions { display: flex; align-items: center; gap: 2px; }
 .inbox-header h2 { font-size: 14px; font-weight: 600; }
 .inbox-count { font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-secondary); }
@@ -52,9 +52,9 @@
 .inbox-text-button:hover:not(:disabled) { color: var(--text-primary); text-decoration: underline; text-underline-offset: 3px; }
 .inbox-composer-footer { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; }
 .inbox-composer-footer > span { color: var(--text-secondary); font-size: 10px; }
-.inbox-primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 0; border-radius: var(--radius-sm); background: var(--accent); color: var(--accent-contrast); padding: 7px 10px; font-size: 11px !important; font-weight: 600 !important; white-space: nowrap; }
+.inbox-primary-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; border: 1px solid var(--border-medium); border-radius: var(--radius-sm); background: color-mix(in srgb, var(--bg-root), var(--text-primary) 7%); color: color-mix(in srgb, var(--text-primary) 80%, light-dark(black, white)); padding: 6px 9px; font-size: 11px !important; font-weight: 600 !important; white-space: nowrap; }
 .inbox-primary-button svg { width: 13px; height: 13px; }
-.inbox-primary-button:hover:not(:disabled) { background: var(--accent-dim); }
+.inbox-primary-button:hover:not(:disabled) { background: color-mix(in srgb, var(--bg-root), var(--text-primary) 12%); border-color: var(--text-secondary); }
 .inbox-navigation { padding: 0 14px; }
 .inbox-project-filter { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--text-secondary); font-size: 11px; }
 .inbox-project-filter select { flex: 1; max-width: 76%; }

@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import type { Session } from '../types'
+import type { WorkspaceCommand } from '../../../shared/session'
 import { useUIStore, findLeaf, findLeafBySession, clearSessionFromTree } from './useUIStore'
 import { useQuickNotesStore } from './useQuickNotesStore'
 import { useQuickNotesDraftStore } from './useQuickNotesDraftStore'
@@ -20,6 +21,7 @@ interface SessionState {
   killSession: (sessionId: string) => Promise<void>
   archiveSession: (sessionId: string) => Promise<void>
   deleteSession: (sessionId: string) => Promise<void>
+  manageSession: (command: WorkspaceCommand) => Promise<void>
   restartSession: (sessionId: string) => Promise<void>
   resumeSession: (sessionId: string) => Promise<void>
   restoreSession: (sessionId: string) => Promise<void>
@@ -29,6 +31,39 @@ interface SessionState {
   renameSession: (sessionId: string, name: string) => Promise<void>
   addLocalSession: (session: Session) => void
   updateSessionInStore: (id: string, updates: Partial<Session>) => void
+}
+
+// Project removal cascades in SQLite. Drop the matching live views in one
+// update as well, without running worktree deletion for each session.
+export function detachSessions(removed: Set<string>) {
+  if (!removed.size) return
+  const notes = useQuickNotesStore.getState()
+  const panels = new Set(removed)
+  for (const id of removed) {
+    disposeTerminal(id)
+    panels.add(`quicknotes:session:${id}`)
+    if (notes.overlayParentId === id) notes.closeOverlay()
+    if (notes.openNotePanels.has(id)) notes.removeNotePanel(id)
+    if (notes.savedNotes.has(id)) notes.clearSaved(id)
+  }
+  let { splitRoot } = useUIStore.getState()
+  if (splitRoot) {
+    for (const id of panels) {
+      if (findLeafBySession(splitRoot, id)) splitRoot = clearSessionFromTree(splitRoot, id)
+    }
+    useUIStore.setState({ splitRoot })
+  }
+  useSessionStore.setState(state => ({
+    sessions: state.sessions.filter(s => !removed.has(s.id)),
+    activeSessionId: state.activeSessionId && panels.has(state.activeSessionId) ? null : state.activeSessionId
+  }))
+}
+
+async function clearDeletedSession(sessionId: string) {
+  detachSessions(new Set([sessionId]))
+  await useQuickNotesDraftStore.getState().remove(sessionId, 'session').catch(err => {
+    console.error('[session-store] Notes cleanup failed:', err)
+  })
 }
 
 export const useSessionStore = create<SessionState>()(
@@ -107,35 +142,33 @@ export const useSessionStore = create<SessionState>()(
     try {
       await getApi().session.delete(sessionId)
 
-      // Clean up terminal cache
-      disposeTerminal(sessionId)
-
-      // Clean up quick notes
-      await useQuickNotesDraftStore.getState().remove(sessionId, 'session').catch((err) => {
-        console.error('[session-store] Notes cleanup failed:', err)
-      })
-      const qnState = useQuickNotesStore.getState()
-      if (qnState.overlayOpen && qnState.overlayParentId === sessionId) {
-        qnState.closeOverlay()
-      }
-      qnState.removeNotePanel(sessionId)
-      qnState.clearSaved(sessionId)
-
-      // Clear deleted session from split panels
-      const { splitRoot } = useUIStore.getState()
-      if (splitRoot) {
-        let root = clearSessionFromTree(splitRoot, sessionId)
-        root = clearSessionFromTree(root, `quicknotes:session:${sessionId}`)
-        useUIStore.setState({ splitRoot: root })
-      }
-
-      set((state) => ({
-        sessions: state.sessions.filter((s) => s.id !== sessionId),
-        activeSessionId: state.activeSessionId === sessionId ? null : state.activeSessionId
-      }))
+      await clearDeletedSession(sessionId)
     } catch (err) {
       console.error('[session-store] deleteSession failed:', err)
       if (err instanceof Error && err.message.includes('The session was deleted, but workspace cleanup failed')) {
+        await clearDeletedSession(sessionId)
+      }
+      throw err
+    }
+  },
+
+  manageSession: async (command) => {
+    const id = command.target.id
+    try {
+      const session = await getApi().session.manage(command)
+      if (command.action === 'delete') {
+        await clearDeletedSession(id)
+      } else if (session) {
+        get().updateSessionInStore(id, session)
+        if (session.status === 'archived' && get().activeSessionId === id) set({ activeSessionId: null })
+      } else {
+        throw new Error('The session is no longer available.')
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.includes('The session was deleted, but workspace cleanup failed')) {
+        await clearDeletedSession(id)
+      } else {
+        // Another window may have started, renamed or removed the session.
         await get().loadSessions()
       }
       throw err

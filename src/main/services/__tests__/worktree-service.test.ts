@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mockedHome = vi.hoisted(() => ({ path: '' }))
 vi.mock('os', () => ({ default: { homedir: () => mockedHome.path } }))
 import { WorktreeService } from '../worktree-service'
-import { deleteSession, landOnMain, syncWorktrees, type HandlerServices } from '../../ipc/shared-handlers'
+import { deleteSession, manageWorkspaceSession, landOnMain, syncWorktrees, type HandlerServices } from '../../ipc/shared-handlers'
 
 const tempRoot = path.resolve(process.env.TEMP || process.env.TMP || process.cwd())
 let project: string
@@ -223,6 +223,35 @@ describe('worktree data preservation', { timeout: 30_000 }, () => {
     expect(fs.readFileSync(path.join(project, 'file.txt'), 'utf8')).toBe('feature\n')
     expect(await git.revparse(['main'])).not.toBe(await git.revparse(['origin/main']))
   })
+
+  it('only deletes the confirmed checkout and protects files changed during the backup', async () => {
+    const created = await createChangedBranch()
+    const target = { id: 's', project_id: 'p', name: 'feature', status: 'idle' as const, worktree_path: created.worktreePath, branch: created.branch }
+    const db = {
+      getSession: () => target, getProject: () => ({ path: project }),
+      listProjects: () => [{ path: project }], listSessions: () => [target], removeSession: vi.fn()
+    }
+    const services = { db, pty: { isRunning: () => false }, worktree: service } as unknown as HandlerServices
+    const run = () => manageWorkspaceSession(services, { action: 'delete', target: { ...target }, projectPath: project })
+    const git = simpleGit(created.worktreePath)
+    const file = path.join(created.worktreePath, 'file.txt')
+    await git.checkoutLocalBranch('new-owner')
+    await expect(run()).rejects.toThrow('original worktree')
+    expect(db.removeSession).not.toHaveBeenCalled()
+    await git.checkout(created.branch)
+    const push = vi.spyOn(service, 'pushBranch').mockImplementationOnce(async () => {
+      fs.writeFileSync(file, 'new changes\n')
+      return { pushed: false }
+    })
+    await expect(run()).rejects.toThrow('changed while saving')
+    expect(db.removeSession).not.toHaveBeenCalled()
+    expect(fs.readFileSync(file, 'utf8')).toBe('new changes\n')
+    push.mockRestore()
+    await run()
+    expect(db.removeSession).toHaveBeenCalledOnce()
+    expect(fs.existsSync(created.worktreePath)).toBe(false)
+    expect(await simpleGit(project).show([created.branch + ':file.txt'])).toContain('new changes')
+  }, 30_000)
 
   it('keeps the workspace and branch when saving session deletion fails', async () => {
     const created = await createChangedBranch()

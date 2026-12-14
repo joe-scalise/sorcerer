@@ -1,6 +1,6 @@
 {
   "name": "sorcerer",
-  "version": "1.13.0",
+  "version": "1.13.1",
   "description": "Multi-session desktop workbench for orchestrating AI coding agents in isolated Git worktrees.",
   "homepage": "https://sorcerer.sh",
   "repository": {
@@ -25,7 +25,7 @@
     "build:dist": "electron-vite build && electron-builder",
     "preview": "electron-vite preview",
     "rebuild": "npx @electron/rebuild -f -w node-pty",
-    "test": "vitest run",
+    "test": "vitest run --dir src",
     "release:check": "node scripts/validate-release.cjs",
     "smoke:native": "node scripts/smoke-native.cjs"
   },

@@ -1,5 +1,6 @@
 import { FeatureDisabledError, getFeatureFlags, requireStandaloneAgents } from '../services/features'
 import { listInboxItems, createInboxItem, updateInboxItem, reorderInboxItem, deleteInboxItem } from '../ipc/inbox-handlers'
+import type { WorkspaceCommand } from '../../shared/session'
 import type { InboxCreateInput, InboxUpdateInput } from '../../shared/inbox'
 import http from 'http'
 import crypto from 'crypto'
@@ -24,6 +25,7 @@ import {
   renameSession,
   killSession,
   archiveSession,
+  manageWorkspaceSession,
   deleteSession,
   restartSession,
   resumeSession,
@@ -415,6 +417,7 @@ export class ApiServer {
       'session:create-quick-terminal': (sourceId: string) => createQuickTerminal(s, sourceId),
       'session:rename': (sessionId: string, name: string) => renameSession(s, sessionId, name),
       'session:kill': (sessionId: string) => killSession(s, sessionId),
+      'session:manage': (command: WorkspaceCommand) => manageWorkspaceSession(s, command),
       'session:archive': (sessionId: string) => archiveSession(s, sessionId),
       'session:delete': (sessionId: string) => deleteSession(s, sessionId),
       'session:restart': (sessionId: string) => restartSession(s, sessionId),

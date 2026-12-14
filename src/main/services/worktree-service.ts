@@ -193,6 +193,27 @@ export class WorktreeService {
     return { worktreePath, branch }
   }
 
+  // A stale session may now point at a different checkout. Inspect the
+  // project's linked worktrees before allowing a Workspace cleanup.
+  async assertSessionWorktree(projectPath: string, folder: string, branch: string): Promise<void> {
+    this.validateWorktreePath(folder)
+    const [root, actual, marker, listing] = await Promise.all([
+      fs.promises.realpath(this.workspacesRoot),
+      fs.promises.realpath(folder),
+      fs.promises.lstat(path.join(folder, '.git')),
+      simpleGit(projectPath).raw(['worktree', 'list', '--porcelain', '-z'])
+    ])
+    const expected = path.join(root, path.relative(this.workspacesRoot, folder))
+    const matches = listing.split('\0\0').some(record => {
+      const [location, ...fields] = record.split('\0')
+      return location.startsWith('worktree ') && path.relative(actual, location.slice(9)) === '' &&
+        fields.includes('branch refs/heads/' + branch) && !fields.some(f => f === 'locked' || f.startsWith('locked '))
+    })
+    if (!marker.isFile() || path.relative(expected, actual) !== '' || !matches) {
+      throw new Error('Cannot confirm the original worktree and branch. Check the checkout or archive the session instead.')
+    }
+  }
+
   async remove(projectPath: string, worktreePath: string, branch?: string): Promise<void> {
     this.validateWorktreePath(worktreePath)
     const git: SimpleGit = simpleGit(projectPath)

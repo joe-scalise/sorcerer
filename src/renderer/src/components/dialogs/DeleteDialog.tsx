@@ -2,7 +2,8 @@ import { useState } from 'react'
 import { Dialog, DialogActions, DialogButton } from '../Dialog'
 import { useUIStore } from '../../stores/useUIStore'
 import { useProjectStore } from '../../stores/useProjectStore'
-import { useSessionStore } from '../../stores/useSessionStore'
+import { detachSessions, useSessionStore } from '../../stores/useSessionStore'
+import { deletionMessage } from '../../utils/sessionCleanup'
 
 export function DeleteDialog() {
   const { activeDialog, dialogTargetId, closeDialog } = useUIStore()
@@ -13,32 +14,26 @@ export function DeleteDialog() {
 
   const open = activeDialog === 'delete-session'
 
-  // Find the target — could be a project or a session
-  let targetName = 'this item'
-  let targetType: 'project' | 'session' = 'session'
-
-  if (dialogTargetId) {
-    const project = projects.find((p) => p.id === dialogTargetId)
-    if (project) {
-      targetName = project.name
-      targetType = 'project'
-    } else {
-      const session = sessions.find((s) => s.id === dialogTargetId)
-      if (session) {
-        targetName = session.name
-        targetType = 'session'
-      }
-    }
-  }
+  const project = projects.find(p => p.id === dialogTargetId)
+  const session = project ? undefined : sessions.find(s => s.id === dialogTargetId)
+  const owner = session && projects.find(p => p.id === session.project_id)
+  const targetName = project?.name ?? session?.name ?? 'this item'
+  const targetType = project ? 'project' : 'session'
 
   const handleConfirm = async () => {
     if (!dialogTargetId || deleting) return
     setDeleting(true)
     setError(null)
     try {
-      if (targetType === 'project') {
+      if (project) {
+        const ids = new Set(sessions.filter(s => s.project_id === dialogTargetId).map(s => s.id))
+        const { poppedOutSessionIds } = useUIStore.getState()
+        if ([...ids].some(id => poppedOutSessionIds.has(id) || poppedOutSessionIds.has('quicknotes:session:' + id))) {
+          throw new Error('Close this project’s separate windows before removing it.')
+        }
         await removeProject(dialogTargetId)
-      } else {
+        detachSessions(ids)
+      } else if (session) {
         await deleteSession(dialogTargetId)
       }
       closeDialog()
@@ -68,16 +63,16 @@ export function DeleteDialog() {
         </div>
         <p className="dialog-confirm-text">
           Are you sure you want to delete <strong>{targetName}</strong>?
-          {targetType === 'project'
-            ? ' This will remove the project and all its sessions.'
-            : ' The git worktree will be removed, including ignored files. Branches are kept for recovery.'}
         </p>
-        <p className="dialog-confirm-subtext">{targetType === 'session' ? 'Changes will be auto-committed and Sorcerer will attempt to push the branch.' : 'Changes will be auto-committed and pushed before deletion.'}</p>
+        <p className="dialog-confirm-subtext">
+          {project ? 'This removes the project and its sessions from Sorcerer. Files and worktrees stay on disk. Save your changes first. Sorcerer won’t commit or push them.'
+            : session && owner ? deletionMessage(session, owner) : 'This session is no longer available.'}
+        </p>
         {error && <div className="dialog-error" role="alert">{error}</div>}
       </div>
       <DialogActions>
         <DialogButton onClick={handleClose} disabled={deleting}>Cancel</DialogButton>
-        <DialogButton variant="danger" onClick={handleConfirm} loading={deleting}>Delete</DialogButton>
+        <DialogButton variant="danger" onClick={handleConfirm} disabled={!project && !owner} loading={deleting}>Delete</DialogButton>
       </DialogActions>
     </Dialog>
   )

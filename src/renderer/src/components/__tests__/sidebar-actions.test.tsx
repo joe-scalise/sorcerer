@@ -24,6 +24,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../../api/client', () => ({ getApi: () => api, get isElectron() { return api.desktop } }))
 vi.mock('../Updates', () => ({ SidebarUpdate: () => null, UpdateActions: () => null, UpdateSummary: () => null }))
 vi.mock('../../hooks/useProjectActivity', () => ({
+  readWorktreeStatus: async () => null,
   useProjectActivity: () => ({ resumeHealthBySession: {}, providerSubAgentsBySession: {} })
 }))
 
@@ -54,6 +55,39 @@ afterEach(() => {
   host.remove()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+})
+
+it('toggles all project groups and folders, including archives, without changing agent groups', () => {
+  useProjectStore.setState({ projects: [project, second], groups: [{ id: 'g', name: 'Work', sort_order: 0 }] })
+  useSessionStore.setState({ sessions: [session('alpha'), session('old', { project_id: 'b', worktree_path: '/beta', status: 'archived' })] })
+  useUIStore.setState({ expandedProjects: new Set(['b']), expandedGroups: new Set(['agents']) })
+  act(() => root.render(<ProjectTree />))
+  const expand = '[aria-label="Expand all projects"]'
+  click(expand)
+  expect(useUIStore.getState().expandedGroups).toEqual(new Set(['g', 'agents']))
+  expect(useUIStore.getState().expandedProjects).toEqual(new Set(['a', 'b']))
+  click('[aria-label="Collapse all projects"]')
+  expect(useUIStore.getState().expandedProjects.size).toBe(0)
+  expect(useUIStore.getState().expandedGroups).toEqual(new Set(['agents']))
+  click(expand)
+  expect(useUIStore.getState().expandedGroups.has('g')).toBe(true)
+  expect(useUIStore.getState().expandedProjects.size).toBe(2)
+  const archived = host.querySelector<HTMLButtonElement>('.tree-archived-divider')!
+  expect(archived.getAttribute('aria-expanded')).toBe('false')
+  expect(host.querySelector('.tree-item--archived')).toBeNull()
+  act(() => archived.click())
+  expect(host.querySelector('.tree-item--archived')).toBeTruthy()
+  act(() => archived.click())
+  const original = HTMLElement.prototype.scrollIntoView
+  const reveal = vi.fn()
+  HTMLElement.prototype.scrollIntoView = reveal
+  try {
+    act(() => useSessionStore.getState().setActiveSession('old'))
+    expect(archived.getAttribute('aria-expanded')).toBe('true')
+    expect(reveal).toHaveBeenCalledOnce()
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original
+  }
 })
 
 describe('contextual creation', () => {

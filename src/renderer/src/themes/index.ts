@@ -90,7 +90,10 @@ function getAccentContrastColor(accent: string, root: string, text: string): str
   if (accentLum === null || rootLum === null || textLum === null) {
     return text
   }
-  return getContrastRatio(accentLum, textLum) >= getContrastRatio(accentLum, rootLum) ? text : root
+  const textRatio = getContrastRatio(accentLum, textLum)
+  const rootRatio = getContrastRatio(accentLum, rootLum)
+  if (Math.max(textRatio, rootRatio) >= 4.5) return textRatio >= rootRatio ? text : root
+  return getContrastRatio(accentLum, 0) >= getContrastRatio(accentLum, 1) ? '#000000' : '#ffffff'
 }
 
 export function toXtermTheme(theme: SorcererTheme) {
@@ -138,6 +141,7 @@ export const DEFAULT_THEME: SorcererTheme = {
     'text-secondary': '#a69e8e',
     'text-tertiary': '#6b6355',
     'text-muted': '#4a4540',
+    'status-idle': '#ed9681',
     'accent': '#e2a445',
     'accent-dim': '#c48a2a',
     'accent-glow': 'rgba(226, 164, 69, 0.12)',
@@ -279,6 +283,7 @@ const ONE_DARK_THEME: SorcererTheme = {
     'text-secondary': '#8b93a3',
     'text-tertiary': '#5c6370',
     'text-muted': '#4b5263',
+    'status-waiting': '#c998ed',
     'accent': '#61afef',
     'accent-dim': '#4f98d7',
     'accent-glow': 'rgba(97, 175, 239, 0.10)',
@@ -371,6 +376,7 @@ const MONOKAI_THEME: SorcererTheme = {
     'text-secondary': '#c6c7bf',
     'text-tertiary': '#909287',
     'text-muted': '#6b6d63',
+    'status-active': '#55d7ac',
     'accent': '#a6e22e',
     'accent-dim': '#8fc425',
     'accent-glow': 'rgba(166, 226, 46, 0.11)',
@@ -417,6 +423,7 @@ const AETHERCI_THEME: SorcererTheme = {
     'text-secondary': '#9ca3af',
     'text-tertiary': '#6b7280',
     'text-muted': '#4b5563',
+    'status-active': '#53d6c7',
     'accent': '#00ff88',
     'accent-dim': '#00cc6a',
     'accent-glow': 'rgba(0, 255, 136, 0.10)',
@@ -601,6 +608,7 @@ const TOKYO_NIGHT_THEME: SorcererTheme = {
     'text-secondary': '#a9b1d6',
     'text-tertiary': '#565f89',
     'text-muted': '#3b3f52',
+    'status-waiting': '#bb9af7',
     'accent': '#7aa2f7',
     'accent-dim': '#3d59a1',
     'accent-glow': 'rgba(122, 162, 247, 0.10)',

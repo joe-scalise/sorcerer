@@ -33,6 +33,12 @@ interface SidebarSelection {
 
 export const SIDEBAR_MIN = 200
 export const SIDEBAR_DEFAULT = 260
+export const SIDEBAR_MAX = 480
+
+export function clampSidebarWidth(width: number, max = SIDEBAR_MAX): number {
+  if (!Number.isFinite(width)) width = SIDEBAR_DEFAULT
+  return Math.max(SIDEBAR_MIN, Math.min(max, Math.round(width)))
+}
 export const AGENT_PANE_MIN = 120
 export const AGENT_PANE_DEFAULT = 240
 
@@ -55,6 +61,7 @@ interface UIState {
   setRenamingId: (id: string | null) => void
 
   // Sidebar state (moved from session store)
+  hasProjectLayout: boolean
   expandedProjects: Set<string>
   expandedSessions: Set<string>
   expandedGroups: Set<string>
@@ -64,7 +71,7 @@ interface UIState {
   toggleGroup: (id: string) => void
   setProjectTopLevelOrder: (order: string[]) => void
   resetSidebarLayout: () => void
-  collapseProjects: (projectIds: string[], groupIds: string[]) => void
+  setProjectsExpanded: (projectIds: string[], groupIds: string[], expanded: boolean) => void
   collapseAgents: (agentGroupIds: string[]) => void
   sidebarCollapsed: boolean
   sidebarHidden: boolean
@@ -244,6 +251,7 @@ const setStorage = {
     if (!raw) return null
     const parsed = JSON.parse(raw)
     if (parsed.state) {
+      parsed.state.sidebarWidth = clampSidebarWidth(parsed.state.sidebarWidth)
       if (Array.isArray(parsed.state.expandedProjects)) {
         const s = new Set<string>()
         for (const v of parsed.state.expandedProjects) s.add(v)
@@ -320,6 +328,7 @@ export const useUIStore = create<UIState>()(
       setRenamingId: (id) => set({ renamingId: id }),
 
       // Sidebar state
+      hasProjectLayout: false,
       expandedProjects: new Set<string>(),
       expandedSessions: new Set<string>(),
       expandedGroups: new Set<string>(),
@@ -330,7 +339,7 @@ export const useUIStore = create<UIState>()(
           const next = new Set(state.expandedProjects)
           if (next.has(id)) next.delete(id)
           else next.add(id)
-          return { expandedProjects: next }
+          return { expandedProjects: next, hasProjectLayout: true }
         }),
 
       toggleGroup: (id) =>
@@ -344,6 +353,7 @@ export const useUIStore = create<UIState>()(
       setProjectTopLevelOrder: (order) => set({ projectTopLevelOrder: order }),
 
       resetSidebarLayout: () => set({
+        hasProjectLayout: false,
         expandedProjects: new Set<string>(),
         expandedSessions: new Set<string>(),
         expandedGroups: new Set<string>(),
@@ -357,13 +367,18 @@ export const useUIStore = create<UIState>()(
         sidebarSelection: null
       }),
 
-      collapseProjects: (projectIds, groupIds) =>
+      setProjectsExpanded: (projectIds, groupIds, expanded) =>
         set((state) => {
           const nextProjects = new Set(state.expandedProjects)
           const nextGroups = new Set(state.expandedGroups)
-          for (const id of projectIds) nextProjects.delete(id)
-          for (const id of groupIds) nextGroups.delete(id)
-          return { expandedProjects: nextProjects, expandedSessions: new Set<string>(), expandedGroups: nextGroups }
+          for (const id of projectIds) expanded ? nextProjects.add(id) : nextProjects.delete(id)
+          for (const id of groupIds) expanded ? nextGroups.add(id) : nextGroups.delete(id)
+          return {
+            hasProjectLayout: true,
+            expandedProjects: nextProjects,
+            expandedGroups: nextGroups,
+            expandedSessions: expanded ? state.expandedSessions : new Set<string>()
+          }
         }),
 
       collapseAgents: (agentGroupIds) =>
@@ -408,7 +423,7 @@ export const useUIStore = create<UIState>()(
 
       sidebarWidth: SIDEBAR_DEFAULT,
       setSidebarWidth: (width) => set({
-        sidebarWidth: Math.max(SIDEBAR_MIN, width)
+        sidebarWidth: clampSidebarWidth(width)
       }),
       agentPaneHeight: AGENT_PANE_DEFAULT,
       setAgentPaneHeight: (height) => set({
@@ -604,6 +619,7 @@ export const useUIStore = create<UIState>()(
       name: 'sorcerer-ui-store',
       storage: setStorage,
       partialize: (state) => ({
+        hasProjectLayout: state.hasProjectLayout,
         expandedProjects: state.expandedProjects,
         expandedSessions: state.expandedSessions,
         expandedGroups: state.expandedGroups,
