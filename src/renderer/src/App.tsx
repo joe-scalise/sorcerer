@@ -146,9 +146,14 @@ export function App() {
       }
     })
 
-    // Subscribe to session updates from pop-out windows (status dot sync)
-    const unsubPopout = getApi().popout.onSessionUpdated((sessionId: string, status: string, pid: number | null) => {
-      useSessionStore.getState().updateSessionInStore(sessionId, { status: status as any, pid })
+    // Include the exit code, recovery state and new run identity in Workspace.
+    const unsubPopout = getApi().popout.onSessionUpdated((sessionId, status, pid, session) => {
+      if (session) useSessionStore.getState().updateSessionInStore(sessionId, session)
+      else if (status === 'idle' || status === 'active') {
+        // Standalone agents can also own temporary, in-memory terminals.
+        useSessionStore.getState().updateSessionInStore(sessionId, { status, pid })
+        useAgentStore.getState().updateAgentInStore(sessionId, { status, pid })
+      }
     })
 
     // Listen for auto-restarted agents — update store so TerminalView re-attaches

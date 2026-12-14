@@ -259,7 +259,8 @@ function AttachedTerminal({ sessionId, pid, isFocused }: TerminalViewProps) {
     const cached = terminalCache.get(sessionId)
     if (cached) {
       const frame = requestAnimationFrame(() => {
-        cached.terminal.focus()
+        // Leaving Focus Mode for Ctrl+K reattaches this pane beneath the search field.
+        if (!document.activeElement?.matches('.search-input')) cached.terminal.focus()
       })
       return () => cancelAnimationFrame(frame)
     }

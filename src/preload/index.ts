@@ -1,4 +1,5 @@
 import type { SessionResumeHealth } from '../shared/resume-health'
+import type { Session } from '../shared/session'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { UpdateAPI, UpdateState } from '../shared/update'
 import type { InboxCreateInput, InboxUpdateInput, InboxItem } from '../shared/inbox'
@@ -350,10 +351,15 @@ const api = {
     },
     notifySessionUpdated: (sessionId: string, status: string, pid: number | null) =>
       ipcRenderer.send('popout:sessionUpdated', sessionId, status, pid),
-    onSessionUpdated: (callback: (sessionId: string, status: string, pid: number | null) => void) => {
-      const handler = (_event: any, sessionId: string, status: string, pid: number | null) => callback(sessionId, status, pid)
+    onSessionUpdated: (callback: (sessionId: string, status: string, pid: number | null, session?: Session) => void) => {
+      const handler = (_event: any, sessionId: string, status: string, pid: number | null, session?: Session) => callback(sessionId, status, pid, session)
       ipcRenderer.on('popout:sessionUpdated', handler)
       return () => ipcRenderer.removeListener('popout:sessionUpdated', handler)
+    },
+    onFocusPanel: (callback: (panelId: string) => void) => {
+      const handler = (_event: any, panelId: string) => callback(panelId)
+      ipcRenderer.on('popout:focus-panel', handler)
+      return () => { ipcRenderer.removeListener('popout:focus-panel', handler) }
     },
     onAssignPanel: (callback: (panelId: string) => void) => {
       const handler = (_event: any, panelId: string) => callback(panelId)

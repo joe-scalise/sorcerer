@@ -48,12 +48,13 @@ describe('atomic database persistence', () => {
     const validate = vi.fn(() => valid)
     const writes = vi.spyOn(fs, 'renameSync')
     const flush = vi.spyOn(fs, 'fsyncSync')
-    persistSessionExit(db, session, '\x1b[32mcomplete\x1b[0m\r\n', 0, { label: 'Thread', validate }, () => '/repo')
+    const saved = persistSessionExit(db, session, '\x1b[32mcomplete\x1b[0m\r\n', 0, { label: 'Thread', validate }, () => '/repo')
     expect(validate).toHaveBeenCalledWith('thread', '/repo')
     expect(flush).toHaveBeenCalledOnce()
     expect(writes).toHaveBeenCalledOnce()
     const reopened = new DatabaseService()
     await reopened.ensureReady()
+    expect(saved).toEqual(reopened.getSession('s'))
     expect(reopened.getSession('s')).toMatchObject({
       status: 'idle', pid: null, last_output_tail: 'complete', last_exit_code: 0, last_exited_at: expect.any(Number),
       resume_status: valid ? 'ready' : 'degraded',

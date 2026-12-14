@@ -37,14 +37,26 @@ function useSessionQueries<T>(queries: Query[], enabled: boolean, read: (id: str
 
   useEffect(() => {
     const entries = cache.current
-    const ids = new Set(queries.map(q => q.id))
-    for (const id of entries.keys()) {
-      if (!ids.has(id)) {
+    // The Workspace can remain visible while this project is hidden. Retire
+    // stale checks immediately, without starting background reads.
+    const keys = new Map(queries.map(q => [q.id, q.key]))
+    for (const [id, entry] of entries) {
+      if (keys.get(id) !== entry.key) {
         entries.delete(id)
-        dirty.current = true
+        if (entry.value !== undefined) dirty.current = true
       }
     }
-    if (!enabled || (!queries.length && !dirty.current)) return
+    const publish = () => {
+      if (!dirty.current) return
+      dirty.current = false
+      const next: Record<string, T> = {}
+      for (const [id, entry] of entries) {
+        if (entry.value !== undefined) next[id] = entry.value
+      }
+      setValues(next)
+    }
+    publish()
+    if (!enabled || !queries.length) return
 
     let cancelled = false
     let timer: number | undefined
@@ -53,8 +65,7 @@ function useSessionQueries<T>(queries: Query[], enabled: boolean, read: (id: str
       const changed: Promise<void>[] = []
       for (const { id, key, interval } of queries) {
         let entry = entries.get(id)
-        if (entry?.key !== key) {
-          if (entry?.value !== undefined) dirty.current = true
+        if (!entry) {
           entry = { key, pending: null, next: 0 }
           entries.set(id, entry)
         }
@@ -78,14 +89,7 @@ function useSessionQueries<T>(queries: Query[], enabled: boolean, read: (id: str
       }
       await Promise.all(changed)
       if (cancelled) return
-      if (dirty.current) {
-        dirty.current = false
-        const next: Record<string, T> = {}
-        for (const [id, entry] of entries) {
-          if (entry.value !== undefined) next[id] = entry.value
-        }
-        setValues(next)
-      }
+      publish()
       let due = Infinity
       for (const entry of entries.values()) due = Math.min(due, entry.next)
       if (Number.isFinite(due)) timer = window.setTimeout(refresh, Math.max(0, due - Date.now()))
@@ -159,7 +163,8 @@ function projectQueries(sessions: Session[], expanded: boolean) {
     const codex = s.provider === 'codex'
     health.push({
       id: s.id,
-      key: JSON.stringify([s.status, s.provider, s.started_at, s.worktree_path, s.provider_session_id,
+      key: JSON.stringify([s.status, s.provider, s.pid, s.started_at, s.last_exited_at, s.worktree_path,
+        s.provider_session_id, s.provider_session_captured_at,
         s.claude_session_id, s.provider_session_source, s.resume_status, s.resume_reason,
         (!s.provider || s.provider === 'claude') && (cwdCounts.get(s.worktree_path) ?? 0) > (s.status === 'archived' ? 0 : 1)]),
       interval: codex && s.status !== 'archived' && s.resume_status === 'launching' ? 5000 : undefined

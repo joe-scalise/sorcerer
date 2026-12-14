@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { spawnSync } = require('node:child_process')
+const { captureSmoke } = require('./capture-smoke.cjs')
 
 if (process.argv[2] !== '--child') {
   const packaged = process.platform === 'darwin'
@@ -60,6 +61,8 @@ if (process.argv[2] !== '--child') {
     if (!completed) process.exitCode = 1
   })
   app.once('browser-window-created', (_event, window) => {
+    // Let the hidden smoke window paint at the normal foreground cadence.
+    window.webContents.setBackgroundThrottling(false)
     window.webContents.once('did-fail-load', (_event, code, description) => {
       console.error(`Renderer failed to load: ${code} ${description}`)
       app.exit(1)
@@ -86,7 +89,7 @@ if (process.argv[2] !== '--child') {
         })()`)
         if (!result) throw new Error('Rendered app is empty')
         if (phase === 'read') {
-          const screenshot = await window.webContents.capturePage()
+          const screenshot = await captureSmoke(window.webContents)
           const output = path.resolve('dist', `smoke-${process.platform}-${process.arch}.png`)
           fs.mkdirSync(path.dirname(output), { recursive: true })
           fs.writeFileSync(output, screenshot.toPNG())

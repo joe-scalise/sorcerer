@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { PopoutTerminal } from '../../PopoutApp'
+import { PopoutApp, PopoutTerminal } from '../../PopoutApp'
 import { TerminalView, disposeTerminal } from '../TerminalView'
 import { MainContent } from '../MainContent'
 import { useUIStore } from '../../stores/useUIStore'
@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   exit: undefined as undefined | ((code: number) => void),
   unsubscribe: vi.fn(),
   scrollback: vi.fn(),
+  onFocusPanel: vi.fn((_callback: (id: string) => void) => () => {}),
+  onAssignPanel: vi.fn((_callback: (id: string) => void) => () => {}),
   settings: vi.fn(),
   resume: vi.fn(),
   resize: vi.fn(),
@@ -29,7 +31,7 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   open = vi.fn((parent: HTMLElement) => parent.appendChild(this.element))
   write = vi.fn()
   writeln = vi.fn()
-  focus = vi.fn()
+  focus = vi.fn(() => { this.element.tabIndex = -1; this.element.focus() })
   dispose = vi.fn()
   onData = vi.fn()
   onSelectionChange = vi.fn()
@@ -43,7 +45,15 @@ vi.mock('../ParticleCanvas', () => ({ ParticleCanvas: () => null }))
 vi.mock('../../api/client', () => ({ getApi: () => ({
   settings: { get: mocks.settings },
   session: { resume: mocks.resume },
-  popout: { getScrollback: mocks.scrollback, notifySessionUpdated: vi.fn() },
+  popout: {
+    getScrollback: mocks.scrollback, notifySessionUpdated: vi.fn(),
+    onFocusPanel: mocks.onFocusPanel, onAssignPanel: mocks.onAssignPanel,
+    onThemeUpdate: () => () => {}, onSessionUpdated: () => () => {},
+    syncPanels: vi.fn(), setSelectionTargetReady: vi.fn(),
+    getEntities: async (ids: string[]) => ({
+      sessions: ids.map(id => ({ id, name: id, status: 'active' })), projects: [], agents: []
+    })
+  },
   terminal: {
     write: mocks.write,
     resize: mocks.resize,
@@ -240,6 +250,36 @@ it.each(['main', 'popout'] as const)('preserves Codex question keys in the %s te
     expect(handler(new KeyboardEvent('keydown', {
       key: 'ArrowDown', ctrlKey: true, altKey: true, shiftKey: true
     }))).toBe(true)
+  }
+})
+
+it('targets the requested popout terminal on repeated jumps and while a different pane is maximized', async () => {
+  const original = window.location.href
+  window.history.replaceState(null, '', '?popout=terminal:a&windowId=w')
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1 })
+  const choose = async (index: number, label: string) => {
+    act(() => host.querySelectorAll<HTMLButtonElement>('[aria-label="Panel actions"]')[index].click())
+    const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === label)!
+    await act(async () => item.click())
+  }
+  const jump = async (id: string) => {
+    await act(async () => mocks.onFocusPanel.mock.lastCall![0](id))
+    const focused = host.querySelector('.split-panel--focused')!
+    expect(focused.querySelector('.split-panel-name')?.textContent).toContain(id)
+    expect(focused.querySelector('.popout-terminal')?.contains(document.activeElement)).toBe(true)
+  }
+  try {
+    await act(async () => root.render(<PopoutApp />))
+    await choose(0, 'Split Right')
+    await act(async () => mocks.onAssignPanel.mock.lastCall![0]('b'))
+    await jump('a')
+    ;(document.activeElement as HTMLElement).blur()
+    await jump('a')
+    await choose(0, 'Maximize')
+    await jump('b')
+    expect(host.querySelectorAll('.split-panel')).toHaveLength(1)
+  } finally {
+    window.history.replaceState(null, '', original)
   }
 })
 

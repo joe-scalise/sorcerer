@@ -384,10 +384,11 @@ async function createWindow(): Promise<void> {
       const agent = session ? null : dbService.getAgent(sessionId)
 
       if (session) {
-        persistSessionExit(dbService, session, scrollbackText, exitCode,
+        const saved = persistSessionExit(dbService, session, scrollbackText, exitCode,
           getProviderRunner(session.provider || 'claude').sessionBackend,
           () => resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
         )
+        if (saved) popoutService.publishSession(saved)
       } else if (agent) {
         dbService.updateAgent(sessionId, { status: 'idle', pid: null })
       }
@@ -800,10 +801,10 @@ ipcMain.handle('popout:open', (_e, panelType: string, panelId: string, entityNam
     if (project) projectName = project.name as string
   }
 
-  const { win, windowId } = popoutService.open({ panelType, panelId, entityName, themeId, projectName, branch })
+  const { win, windowId, created } = popoutService.open({ panelType, panelId, entityName, themeId, projectName, branch })
 
   // Register the pop-out window as a listener for terminal data
-  if (panelType === 'terminal' && !panelId.startsWith('quicknotes:')) {
+  if (created && panelType === 'terminal' && !panelId.startsWith('quicknotes:')) {
     const wc = win.webContents
     ptyService.addListener(panelId, wc)
     win.on('closed', () => {
@@ -835,12 +836,14 @@ ipcMain.handle('popout:getEntities', (_e, panelIds: string[]) => {
   return collectPopoutEntities(panelIds)
 })
 
-// When a popout window resumes/restarts a session, notify the main window
-// so its Zustand store updates the status dot
+// A run started in a popout may have no terminal listener in the main window.
+// Use the persisted run so a delayed notification cannot undo a newer restart.
 ipcMain.on('popout:sessionUpdated', (_e, sessionId: string, status: string, pid: number | null) => {
   try {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('popout:sessionUpdated', sessionId, status, pid)
+      const session = dbService?.getSession(sessionId)
+      mainWindow.webContents.send('popout:sessionUpdated', sessionId,
+        session ? session.status : status, session ? session.pid : pid, session)
     }
   } catch { /* main window already destroyed */ }
 })

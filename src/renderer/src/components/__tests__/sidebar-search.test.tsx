@@ -10,11 +10,29 @@ import { useKeyboardShortcuts } from '../../hooks/useKeyboardShortcuts'
 const mocks = vi.hoisted(() => ({ deleteSession: vi.fn() }))
 vi.mock('../../features', () => ({ getFeatures: () => ({ standaloneAgents: false }) }))
 const api = vi.hoisted(() => ({ assign: vi.fn().mockResolvedValue(false), open: vi.fn().mockResolvedValue({}) }))
-vi.mock('../../api/client', () => ({ getApi: () => ({ popout: { assignToSelectionTarget: api.assign, open: api.open } }) }))
+vi.mock('../../api/client', () => ({ getApi: () => ({
+  popout: { assignToSelectionTarget: api.assign, open: api.open },
+  settings: { get: vi.fn().mockResolvedValue(undefined) },
+  terminal: { onData: () => vi.fn(), onExit: () => vi.fn() }
+}) }))
 import { useSessionStore } from '../../stores/useSessionStore'
 import { useProjectStore } from '../../stores/useProjectStore'
 import type { Session } from '../../types'
-vi.mock('../TerminalView', () => ({ focusTerminal: vi.fn() }))
+import { TerminalView, disposeTerminal } from '../TerminalView'
+
+vi.mock('@xterm/xterm', () => ({ Terminal: class {
+  element = document.createElement('textarea')
+  open(parent: HTMLElement) {
+    this.element.className = 'xterm'
+    parent.appendChild(this.element)
+  }
+  focus() { this.element.focus() }
+  dispose = vi.fn()
+  loadAddon = vi.fn()
+  onData = vi.fn()
+  onSelectionChange = vi.fn()
+  attachCustomKeyEventHandler = vi.fn()
+} }))
 
 let host: HTMLDivElement
 let root: Root
@@ -45,6 +63,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   act(() => root.unmount())
+  disposeTerminal('a')
+  vi.unstubAllGlobals()
   host.remove()
 })
 
@@ -195,6 +215,34 @@ describe('workspace switcher', () => {
     expect(useUIStore.getState().splitRoot).toBe(original)
     expect(useUIStore.getState().focusedPanelId).toBe('right')
     expect(useUIStore.getState().maximizedPanelId).toBe('right')
+  })
+
+  it('exits Focus Mode and keeps Ctrl+K focus after the terminal reattaches', () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    const frames: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => frames.push(cb))
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    const paint = () => act(() => { frames.splice(0).forEach(frame => frame(0)) })
+    function Workspace() {
+      const focused = useUIStore(s => s.focusModeSessionId)
+      return <>
+        <Header />
+        <TerminalView sessionId="a" isFocused />
+        {focused && <TerminalView sessionId={focused} isFocused isFocusOverlay />}
+      </>
+    }
+    act(() => {
+      useUIStore.getState().enterFocusMode('a')
+      root.render(<Workspace />)
+    })
+    paint()
+    const terminal = host.querySelector<HTMLTextAreaElement>('.xterm')!
+    expect(document.activeElement).toBe(terminal)
+    key(terminal, 'k', true)
+    expect(useUIStore.getState().focusModeSessionId).toBeNull()
+    expect(host.querySelector('.xterm')).toBe(terminal)
+    paint()
+    expect(document.activeElement).toBe(input())
   })
 
   it('intercepts Ctrl+K before focused xterm can consume it', () => {

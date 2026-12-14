@@ -387,7 +387,7 @@ export const useUIStore = create<UIState>()(
       searchQuery: '',
       setSearchQuery: (query) => set({ searchQuery: query, ...(query ? { searchOpen: true } : {}) }),
       searchOpen: false,
-      openSearch: () => set({ searchOpen: true, sidebarCollapsed: false, sidebarHidden: false }),
+      openSearch: () => set({ searchOpen: true, sidebarCollapsed: false, sidebarHidden: false, focusModeSessionId: null }),
       closeSearch: () => set({ searchOpen: false, searchQuery: '' }),
 
       sidebarCollapsed: false,

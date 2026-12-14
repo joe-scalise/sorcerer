@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron'
 import path from 'path'
+import type { Session } from '../../shared/session'
 
 export interface PopoutInfo {
   panelType: string
@@ -33,13 +34,15 @@ export class PopoutService {
     this.preloadPath = path.join(__dirname, '../preload/index.js')
   }
 
-  open(info: PopoutInfo, titleBarOverlay?: { color: string; symbolColor: string }): { win: BrowserWindow; windowId: string } {
+  open(info: PopoutInfo, titleBarOverlay?: { color: string; symbolColor: string }): { win: BrowserWindow; windowId: string; created: boolean } {
     const existingWindowId = this.panelToWindow.get(info.panelId)
     if (existingWindowId) {
       const existing = this.windows.get(existingWindowId)
       if (existing && !existing.win.isDestroyed()) {
+        if (existing.win.isMinimized()) existing.win.restore()
+        existing.win.webContents.send('popout:focus-panel', info.panelId)
         existing.win.focus()
-        return { win: existing.win, windowId: existing.windowId }
+        return { win: existing.win, windowId: existing.windowId, created: false }
       }
       this.unregisterWindow(existingWindowId)
     }
@@ -99,7 +102,7 @@ export class PopoutService {
     })
 
     this.notifyOpened(info.panelId)
-    return { win, windowId }
+    return { win, windowId, created: true }
   }
 
   close(panelId: string): void {
@@ -134,6 +137,20 @@ export class PopoutService {
     if (!windowId) return undefined
     const record = this.windows.get(windowId)
     return record && !record.win.isDestroyed() ? record.win : undefined
+  }
+
+  // A maximized sibling can unmount the terminal that would normally report
+  // this exit. Keep both windows current even when no xterm is listening.
+  publishSession(session: Session): void {
+    const owner = this.getWindow(session.id)
+    if (!owner) return
+    for (const win of [this.mainWindow, owner]) {
+      try {
+        if (!win.isDestroyed()) {
+          win.webContents.send('popout:sessionUpdated', session.id, session.status, session.pid ?? null, session)
+        }
+      } catch { /* A window can close while the run is being saved. */ }
+    }
   }
 
   getWindowIdForPanel(panelId: string): string | null {

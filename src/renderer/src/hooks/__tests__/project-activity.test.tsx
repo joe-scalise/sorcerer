@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { act } from 'react'
+import { act, useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { readWorktreeStatus, useProjectActivity } from '../useProjectActivity'
+import { shareResumeChecks, useResumeChecks } from '../../stores/useResumeChecks'
 import type { Session } from '../../types'
 
 const api = vi.hoisted(() => ({
@@ -24,6 +25,7 @@ let host: HTMLDivElement
 
 function Activity({ sessions, visible, expanded }: { sessions: Session[]; visible: boolean; expanded: boolean }) {
   const { resumeHealthBySession } = useProjectActivity(sessions, visible, expanded)
+  useEffect(() => shareResumeChecks('p', resumeHealthBySession), [resumeHealthBySession])
   return <>{resumeHealthBySession.a?.reason}</>
 }
 async function render(sessions: Session[], visible = true, expanded = true) {
@@ -41,6 +43,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   act(() => root.unmount())
+  useResumeChecks.setState({}, true)
   vi.useRealTimers()
 })
 
@@ -112,4 +115,23 @@ it('combines 80 rows across projects into one desktop call and chunks larger upd
   } finally {
     Reflect.deleteProperty(api, 'resumeHealthBatch')
   }
+})
+
+it.each([
+  { status: 'idle', resume_status: 'degraded' } as const,
+  { provider_session_id: 'new-thread' },
+  { pid: 4321 }
+])('drops a stale Workspace check while hidden without refreshing its neighbors (%o)', async change => {
+  const sibling = { ...codex, id: 'b' }
+  const ok = { canResume: true, level: 'ok', reason: null, guidance: [] }
+  api.resumeHealth.mockResolvedValueOnce(ok)
+  await render([codex, sibling])
+  expect(useResumeChecks.getState().p).toEqual({ a: ok, b: warning })
+  const changed = [{ ...codex, ...change }, sibling]
+  await render(changed, false)
+  expect(useResumeChecks.getState().p).toEqual({ b: warning })
+  expect(api.resumeHealth).toHaveBeenCalledTimes(2)
+  await render(changed)
+  expect(api.resumeHealth.mock.calls).toEqual([['a'], ['b'], ['a']])
+  expect(useResumeChecks.getState().p).toEqual({ a: warning, b: warning })
 })

@@ -8,6 +8,7 @@ import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, S
 import { PanelActionsMenu, type PanelActionMenuItem } from './components/PanelActionsMenu'
 import { QuickNotesPanel, parseQuickNotesPanelId } from './components/QuickNotesPanel'
 import { useQuickNotesStore } from './stores/useQuickNotesStore'
+import { findLeafBySession } from './stores/useUIStore'
 import type { SorcererTheme } from './themes'
 import type { Agent, Project, Session, SplitBranch, SplitLeaf, SplitNode } from './types'
 import '@xterm/xterm/css/xterm.css'
@@ -191,7 +192,11 @@ function PanelHeaderInfo({ panelId, data }: { panelId: string | null; data: Enti
   )
 }
 
-export function PopoutTerminal({ sessionId, onExited }: { sessionId: string; onExited: () => void }) {
+export function PopoutTerminal({ sessionId, onExited, focusRequest = 0 }: {
+  sessionId: string
+  onExited: () => void
+  focusRequest?: number | null
+}) {
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<{ terminal: Terminal; fitAddon: FitAddon } | null>(null)
   const onExitedRef = useRef(onExited)
@@ -281,12 +286,9 @@ export function PopoutTerminal({ sessionId, onExited }: { sessionId: string; onE
     })
     resizeObserver.observe(containerRef.current)
 
-    const focusFrame = requestAnimationFrame(() => terminal.focus())
-
     return () => {
       disposed = true
       if (fitFrame !== undefined) cancelAnimationFrame(fitFrame)
-      cancelAnimationFrame(focusFrame)
       resizeObserver.disconnect()
       unsubData()
       unsubExit()
@@ -294,6 +296,12 @@ export function PopoutTerminal({ sessionId, onExited }: { sessionId: string; onE
       termRef.current = null
     }
   }, [sessionId])
+
+  useEffect(() => {
+    if (focusRequest === null) return
+    const frame = requestAnimationFrame(() => termRef.current?.terminal.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [sessionId, focusRequest])
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -352,11 +360,13 @@ function SplitDivider({ direction, onDrag }: { direction: 'horizontal' | 'vertic
 function PopoutLeafContent({
   panelId,
   data,
+  focusRequest,
   onStarted,
   onExited,
 }: {
   panelId: string
   data: EntityMap
+  focusRequest: number | null
   onStarted: (panelId: string, status: string, pid: number | null) => void
   onExited: (panelId: string) => void
 }) {
@@ -378,7 +388,7 @@ function PopoutLeafContent({
   }
 
   if (activeItem.status === 'active') {
-    return <PopoutTerminal key={activeItem.pid ?? activeItem.id} sessionId={activeItem.id} onExited={() => onExited(activeItem.id)} />
+    return <PopoutTerminal key={activeItem.pid ?? activeItem.id} sessionId={activeItem.id} focusRequest={focusRequest} onExited={() => onExited(activeItem.id)} />
   }
 
   if (session?.type === 'quick-terminal') {
@@ -463,6 +473,7 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
     sessionId: params.panelId
   })
   const [focusedPanelId, setFocusedPanelId] = useState(splitRoot.id)
+  const [focusRequest, setFocusRequest] = useState(0)
   const [maximizedPanelId, setMaximizedPanelId] = useState<string | null>(null)
   const [spotlightMode, setSpotlightMode] = useState(false)
   const loadInFlightRef = useRef(false)
@@ -528,6 +539,18 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
   }, [params.windowId, splitRoot, focusedPanelId])
 
   useEffect(() => {
+    return getApi().popout.onFocusPanel(panelId => {
+      const leaf = findLeafBySession(splitRoot, panelId)
+      if (!leaf) return
+      // The target may be idle. Never leave input attached to the previous PTY.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+      setFocusedPanelId(leaf.id)
+      setMaximizedPanelId(current => current ? leaf.id : null)
+      setFocusRequest(previous => previous + 1)
+    })
+  }, [splitRoot])
+
+  useEffect(() => {
     const unsubAssign = getApi().popout.onAssignPanel((panelId: string) => {
       setSplitRoot((current) => {
         const focusedLeaf = findLeaf(current, focusedPanelId)
@@ -535,10 +558,10 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
         return assignLeafPanel(current, focusedLeaf.id, panelId)
       })
     })
-    const unsubUpdated = getApi().popout.onSessionUpdated((panelId, status, pid) => {
+    const unsubUpdated = getApi().popout.onSessionUpdated((panelId, status, pid, session) => {
       setData((current) => ({
         ...current,
-        sessions: current.sessions.map((entry) => entry.id === panelId ? { ...entry, status: status as any, pid } : entry),
+        sessions: current.sessions.map((entry) => entry.id === panelId && session ? session : entry),
         agents: current.agents.map((entry) => entry.id === panelId ? { ...entry, status: status as any, pid } : entry)
       }))
     })
@@ -556,7 +579,10 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
   }, [data, params.panelId, splitRoot])
 
   const updateSessionState = (panelId: string, status: string, pid: number | null) => {
-    getApi().popout.notifySessionUpdated(panelId, status, pid)
+    // Session exits are published by the main process after persistence.
+    if (status !== 'idle' || !data.sessions.some(s => s.id === panelId)) {
+      getApi().popout.notifySessionUpdated(panelId, status, pid)
+    }
     void loadEntities(getHydrationPanelIds(splitRoot, params.panelId))
   }
 
@@ -749,6 +775,7 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
               <PopoutLeafContent
                 panelId={panelId!}
                 data={data}
+                focusRequest={isFocused ? focusRequest : null}
                 onStarted={updateSessionState}
                 onExited={(id) => updateSessionState(id, 'idle', null)}
               />

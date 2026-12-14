@@ -1,6 +1,7 @@
 import type { DatabaseService } from './database-service'
 import type { ProviderSessionBackend } from './provider-session-backend'
 import { getTerminalOutputTail } from './terminal-output-utils'
+import type { Session } from '../../shared/session'
 
 // updateSession synchronously exports the entire database. Combine the known
 // exit fields in one snapshot before any asynchronous thread recovery.
@@ -11,7 +12,7 @@ export function persistSessionExit(
   exitCode: number,
   backend: Pick<ProviderSessionBackend, 'label' | 'validate'> | undefined,
   resolveCwd: () => string | null
-): void {
+): Session | undefined {
   const quick = session.type === 'quick-terminal'
   const updates: Parameters<DatabaseService['updateSession']>[1] = {
     last_output_tail: getTerminalOutputTail(output, quick ? 1200 : 4000) || null,
@@ -22,6 +23,7 @@ export function persistSessionExit(
     updates.status = 'idle'
     updates.pid = null
   }
+  let saved: Session | undefined
   try {
     if (backend && !quick) {
       const cwd = resolveCwd()
@@ -33,6 +35,7 @@ export function persistSessionExit(
   } finally {
     // Save even when validation throws. The caller still receives the error
     // and can block a managed update if persistence failed.
-    db.updateSession(session.id, updates)
+    saved = db.updateSession(session.id, updates)
   }
+  return saved
 }
