@@ -46,7 +46,9 @@
   align-content: center;
   justify-items: start;
   padding: 24px;
-  max-width: 460px;
+  width: min(460px, 100%);
+  margin-inline: auto;
+  overflow-y: auto;
   align-self: center;
   gap: 16px;
   line-height: 1.6;
