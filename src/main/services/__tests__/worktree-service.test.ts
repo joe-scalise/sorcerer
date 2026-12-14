@@ -224,15 +224,17 @@ describe('worktree data preservation', { timeout: 30_000 }, () => {
     expect(await git.revparse(['main'])).not.toBe(await git.revparse(['origin/main']))
   })
 
-  it('only deletes the confirmed checkout and protects files changed during the backup', async () => {
+  it.each(['Workspace', 'sidebar'])('%s only deletes the confirmed checkout and protects files changed during the backup', async source => {
     const created = await createChangedBranch()
     const target = { id: 's', project_id: 'p', name: 'feature', status: 'idle' as const, worktree_path: created.worktreePath, branch: created.branch }
     const db = {
       getSession: () => target, getProject: () => ({ path: project }),
-      listProjects: () => [{ path: project }], listSessions: () => [target], removeSession: vi.fn()
+      listProjects: () => [{ path: project }], listSessionLocations: () => [target], removeSession: vi.fn()
     }
     const services = { db, pty: { isRunning: () => false }, worktree: service } as unknown as HandlerServices
-    const run = () => manageWorkspaceSession(services, { action: 'delete', target: { ...target }, projectPath: project })
+    const run = () => source === 'sidebar'
+      ? deleteSession(services, target.id)
+      : manageWorkspaceSession(services, { action: 'delete', target: { ...target }, projectPath: project })
     const git = simpleGit(created.worktreePath)
     const file = path.join(created.worktreePath, 'file.txt')
     await git.checkoutLocalBranch('new-owner')
@@ -253,9 +255,17 @@ describe('worktree data preservation', { timeout: 30_000 }, () => {
     expect(await simpleGit(project).show([created.branch + ':file.txt'])).toContain('new changes')
   }, 30_000)
 
+  it('does not force Git to remove a worktree with a last-second edit', async () => {
+    const { worktreePath } = await createChangedBranch()
+    const file = path.join(worktreePath, 'last-minute.txt')
+    fs.writeFileSync(file, 'Unsaved after the final status check')
+    await expect(service.remove(project, worktreePath)).rejects.toThrow()
+    expect(fs.readFileSync(file, 'utf8')).toBe('Unsaved after the final status check')
+  })
+
   it('keeps the workspace and branch when saving session deletion fails', async () => {
     const created = await createChangedBranch()
-    const db = { getSession: () => ({ project_id: 'p', worktree_path: created.worktreePath, branch: created.branch }), getProject: () => ({ path: project }), removeSession: vi.fn(() => { throw new Error('unable to open database file') }) }
+    const db = { getSession: () => ({ project_id: 'p', worktree_path: created.worktreePath, branch: created.branch }), getProject: () => ({ path: project }), listProjects: () => [{ path: project }], listSessionLocations: () => [], removeSession: vi.fn(() => { throw new Error('unable to open database file') }) }
     const pty = { isRunning: () => false }
     await expect(deleteSession({ db, pty, worktree: service } as unknown as HandlerServices, 's')).rejects.toThrow('workspace and branch were kept')
     expect(fs.existsSync(created.worktreePath)).toBe(true)
@@ -264,7 +274,7 @@ describe('worktree data preservation', { timeout: 30_000 }, () => {
 
   it('removes the workspace only after saving the deletion and keeps the branch', async () => {
     const created = await createChangedBranch()
-    const db = { getSession: () => ({ project_id: 'p', worktree_path: created.worktreePath, branch: created.branch }), getProject: () => ({ path: project }), removeSession: vi.fn(() => expect(fs.existsSync(created.worktreePath)).toBe(true)) }
+    const db = { getSession: () => ({ project_id: 'p', worktree_path: created.worktreePath, branch: created.branch }), getProject: () => ({ path: project }), listProjects: () => [{ path: project }], listSessionLocations: () => [], removeSession: vi.fn(() => expect(fs.existsSync(created.worktreePath)).toBe(true)) }
     const pty = { isRunning: () => false }
     await deleteSession({ db, pty, worktree: service } as unknown as HandlerServices, 's')
     expect(db.removeSession).toHaveBeenCalledOnce()

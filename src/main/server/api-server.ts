@@ -13,6 +13,7 @@ import {
   listProjects,
   addProjectByPath,
   ProjectPathError,
+  SessionCleanupError,
   updateProject,
   removeProject,
   syncWorktrees,
@@ -740,6 +741,10 @@ export class ApiServer {
   }
 
   private handleRequestError(res: http.ServerResponse, err: unknown): void {
+    if (err instanceof SessionCleanupError) {
+      this.sendError(res, 409, 'session_cleanup', err.message)
+      return
+    }
     if (err instanceof ProjectPathError) {
       this.sendError(res, 400, 'invalid_project_path', err.message)
       return

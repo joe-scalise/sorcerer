@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { manageWorkspaceSession, removeProject, restartSession, type HandlerServices } from '../../ipc/shared-handlers'
+import { deleteSession, manageWorkspaceSession, removeProject, restartSession, type HandlerServices } from '../../ipc/shared-handlers'
 import type { Session, WorkspaceCommand } from '../../../shared/session'
 
 function setup(changes: Partial<Session> = {}) {
@@ -12,6 +12,7 @@ function setup(changes: Partial<Session> = {}) {
     getProject: () => ({ path: '/repo' }),
     listProjects: () => [{ path: '/repo' }],
     listSessions: vi.fn(() => [row]),
+    listSessionLocations: vi.fn(() => [row]),
     updateSession: vi.fn((_id: string, changes: Partial<Session>) => Object.assign(row, changes)),
     removeSession: vi.fn(),
     removeProject: vi.fn()
@@ -58,14 +59,26 @@ describe('Workspace cleanup', () => {
 
   it('protects attached terminals and shared worktrees, including archived users', async () => {
     const { db, submit, row, worktree } = setup({ worktree_path: '/folder' })
-    db.listSessions.mockReturnValue([row, { ...row, id: 'child', type: 'quick-terminal', parent_session_id: row.id }])
+    db.listSessionLocations.mockReturnValue([row, { ...row, id: 'child', type: 'quick-terminal', parent_session_id: row.id }])
     await expect(submit('archive')).rejects.toThrow('attached')
     await expect(submit('delete')).rejects.toThrow('attached')
-    db.listSessions.mockReturnValue([row, { ...row, id: 'other', status: 'archived' }])
+    db.listSessionLocations.mockReturnValue([row, { ...row, id: 'other', status: 'archived' }])
     await expect(submit('delete')).rejects.toThrow('Another session')
     expect(db.removeSession).not.toHaveBeenCalled()
     expect(worktree.pushBranch).not.toHaveBeenCalled()
     expect(worktree.remove).not.toHaveBeenCalled()
+  })
+
+  it('protects attached terminals and nested projects before a sidebar deletion stops anything', async () => {
+    const { db, services, pty, row } = setup({ worktree_path: '/folder' })
+    pty.isRunning.mockReturnValue(true)
+    db.listSessionLocations.mockReturnValue([row, { ...row, id: 'child', type: 'quick-terminal', parent_session_id: row.id }])
+    await expect(deleteSession(services, row.id)).rejects.toThrow('attached')
+    db.listSessionLocations.mockReturnValue([row])
+    db.listProjects = () => [{ path: '/folder/subproject' }]
+    await expect(deleteSession(services, row.id)).rejects.toThrow('Another session or project')
+    expect(pty.killSessionAndWait).not.toHaveBeenCalled()
+    expect(db.removeSession).not.toHaveBeenCalled()
   })
 
   it('protects the project when one of its terminals is still running', () => {
