@@ -19,6 +19,8 @@
   padding: 0 6px 8px;
 }
 .workspace-match {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 35px;
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;

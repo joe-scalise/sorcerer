@@ -1,8 +1,16 @@
+/* Keep small labels legible on both dark and light theme surfaces. */
+.workspace, .workspace-start, .workspace-trigger {
+  --workspace-ink: light-dark(black, white);
+  --workspace-accent: color-mix(in srgb, var(--accent) 68%, var(--workspace-ink));
+  --workspace-review: color-mix(in srgb, var(--status-idle) 68%, var(--workspace-ink));
+  --workspace-secondary: color-mix(in srgb, var(--text-secondary) 85%, var(--workspace-ink));
+}
+
 .workspace, .workspace-start {
   flex: 1;
   min-height: 0;
   container-type: inline-size;
-  color: var(--text-secondary);
+  color: var(--workspace-secondary);
   font: 13px var(--font-sans);
 }
 
@@ -23,12 +31,12 @@
   gap: 8px;
   padding: 6px 8px;
   border-radius: var(--radius-md);
-  color: var(--text-secondary);
+  color: var(--workspace-secondary);
   font-size: 12px;
   white-space: nowrap;
 }
 
-.workspace-trigger span { color: var(--accent); }
+.workspace-trigger span { color: var(--workspace-review); }
 .workspace-trigger .workspace-mark { width: 17px; height: 16px; }
 .workspace-mark { width: 32px; height: 28px; color: var(--accent); flex-shrink: 0; }
 .workspace-trigger:hover, .workspace button:enabled:hover, .workspace-start button:hover {
@@ -37,7 +45,7 @@
 }
 
 .workspace-trigger:focus-visible, .workspace :focus-visible, .workspace-start :focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--workspace-accent);
   outline-offset: -2px;
 }
 
@@ -82,7 +90,7 @@
 }
 
 .workspace-heading button { margin-left: auto; }
-.workspace-heading kbd { font: 11px var(--font-mono); color: var(--text-secondary); }
+.workspace-heading kbd { font: 11px var(--font-mono); color: var(--workspace-secondary); }
 
 .workspace button.workspace-action, .workspace-start button, .workspace select {
   display: inline-flex;
@@ -98,7 +106,7 @@
 .workspace-action svg { width: 16px; height: 16px; }
 .workspace-controls button:last-child, .workspace-start button:first-child {
   background: var(--accent-glow);
-  color: var(--accent);
+  color: var(--workspace-accent);
 }
 .workspace button:disabled { cursor: default; opacity: .5; }
 .workspace select {
@@ -126,6 +134,8 @@
 .workspace-hint { padding: 14px 6px 4px; line-height: 1.6; overflow-wrap: anywhere; }
 .workspace-rows { overflow-y: auto; min-height: 0; }
 .workspace button.workspace-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 38px;
   display: grid;
   grid-template-columns: 23px minmax(0, 1.6fr) minmax(0, 1fr) auto;
   align-items: center;
@@ -143,16 +153,18 @@
   overflow: hidden;
 }
 .workspace-row strong { font-size: 14px; font-weight: 500; color: var(--text-primary); }
-.workspace-row span span { margin-top: 4px; color: var(--text-secondary); font-size: 12px; }
+.workspace-row span span { margin-top: 4px; color: var(--workspace-secondary); font-size: 12px; }
 .workspace-row .workspace-provider { text-transform: capitalize; }
 .workspace-row .workspace-provider span { text-transform: none; font: 11px var(--font-mono); }
 .workspace-name svg { width: 13px; height: 13px; margin: 0 4px 0 10px; vertical-align: -2px; }
 .workspace-glyph { text-align: center; }
 .workspace-glyph svg { width: 18px; height: 18px; vertical-align: middle; }
 .workspace-state { text-align: right; min-width: 110px; }
-.workspace-state strong { color: var(--text-secondary); font-size: 12px; }
-.workspace-row[data-state=running] :is(.workspace-glyph, .workspace-state strong) { color: var(--status-active); }
-.workspace-row[data-state=review] :is(.workspace-glyph, .workspace-state strong) { color: var(--accent); }
+.workspace-state strong { color: var(--workspace-secondary); font-size: 12px; }
+.workspace-row[data-state=running] :is(.workspace-glyph, .workspace-state strong) {
+  color: color-mix(in srgb, var(--status-active) 68%, var(--workspace-ink));
+}
+.workspace-row[data-state=review] :is(.workspace-glyph, .workspace-state strong) { color: var(--workspace-review); }
 
 @container (max-width: 530px) {
   .workspace-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -190,9 +202,9 @@
   color: var(--text-primary);
   font: 12px var(--font-sans);
 }
-.workspace-filter:focus-within { outline: 1px solid var(--accent); }
+.workspace-filter:focus-within { outline: 1px solid var(--workspace-accent); }
 .workspace-filter input:focus-visible { outline: none; }
-.workspace-filter input::placeholder { color: var(--text-secondary); }
+.workspace-filter input::placeholder { color: var(--workspace-secondary); }
 .workspace-hint button {
   padding: 2px 6px;
   max-width: 50%;

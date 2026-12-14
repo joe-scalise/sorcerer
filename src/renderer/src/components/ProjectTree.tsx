@@ -307,53 +307,32 @@ function ProviderSubAgentItem({
 const noTerminals: Session[] = []
 const noSubAgents: ProviderSubAgent[] = []
 
-const SessionItem = memo(function SessionItem({
-  session,
-  childQTs,
-  providerSubAgents,
-  isActive,
-  staggerClass,
-  projectId,
-  resumeHealth,
-  visible,
-}: {
+interface SessionItemProps {
   session: Session
   childQTs: Session[]
   providerSubAgents: ProviderSubAgent[]
   isActive: boolean
   staggerClass?: string
-  projectId: string
+  projectPath: string
   resumeHealth: SessionResumeHealth | null
-  visible: boolean
-}) {
-  const { setActiveSession } = useSessionStore.getState()
-  const activeSessionId = useSessionStore(s => childQTs.length ? s.activeSessionId : null)
-  const { toggleSession, openContextMenu, setRenamingId, setSidebarSelection } = useUIStore.getState()
-  const isExpanded = useUIStore(s => s.expandedSessions.has(session.id))
-  const renamingId = useUIStore(s => s.renamingId === session.id ? session.id : null)
-  const splitRoot = useUIStore(s => s.splitRoot)
-  const remote = useUIStore(s => s.remoteSessionIds.has(session.id))
-  const popped = useUIStore(s => s.poppedOutSessionIds.has(session.id))
-  const sidebarCollapsed = useUIStore(s => isActive && s.sidebarCollapsed)
-  const showProviderBadges = useUIStore(s => s.showProviderBadges)
-  const project = useProjectStore(s => s.projects.find(p => p.id === projectId))
-  const { teams, tasksByTeam } = useTeamStore()
-  const isMainRepo = project && session.worktree_path === project.path
-  const isWorktree = !isMainRepo && !!session.branch && session.type !== 'quick-terminal'
-  const itemRef = useRef<HTMLDivElement>(null)
+}
 
+// A visibility change gates new Git reads. It doesn't change the markup
+// or the event handlers for a row that already has results.
+const SessionItem = memo(function SessionItem({ visible, ...props }: SessionItemProps & { visible: boolean }) {
+  const { session, projectPath } = props
   // Worktree divergence check
   const [divergence, setDivergence] = useState<{ behind: number; ahead: number } | null>(null)
   const [changeSummary, setChangeSummary] = useState<{ added: number; deleted: number } | null>(null)
   const gitTarget = useRef<string | null>(null)
   useEffect(() => {
-    if (!visible || !project || session.type === 'quick-terminal' || !session.branch) return
-    const target = JSON.stringify([session.id, session.worktree_path, session.branch, project.path])
+    if (!visible || session.type === 'quick-terminal' || !session.branch) return
+    const target = JSON.stringify([session.id, session.worktree_path, session.branch, projectPath])
     if (gitTarget.current === target) return
     gitTarget.current = target
     setDivergence(null)
     setChangeSummary(null)
-    if (isWorktree) {
+    if (session.worktree_path !== projectPath) {
       getApi().session.divergence(session.id).then(d => {
         if (gitTarget.current === target) setDivergence(d)
       }).catch(() => {})
@@ -364,7 +343,31 @@ const SessionItem = memo(function SessionItem({
         ? { added: status.added, deleted: status.deleted }
         : null)
     }).catch(() => {})
-  }, [visible, project, session.branch, session.worktree_path, session.id, session.type, isWorktree])
+  }, [visible, projectPath, session.branch, session.worktree_path, session.id, session.type])
+  return <SessionRow {...props} divergence={divergence} changeSummary={changeSummary} />
+})
+
+const SessionRow = memo(function SessionRow({
+  session, childQTs, providerSubAgents, isActive, staggerClass, projectPath, resumeHealth,
+  divergence, changeSummary
+}: SessionItemProps & {
+  divergence: { behind: number; ahead: number } | null
+  changeSummary: { added: number; deleted: number } | null
+}) {
+  const projectId = session.project_id
+  const { setActiveSession } = useSessionStore.getState()
+  const activeSessionId = useSessionStore(s => childQTs.length ? s.activeSessionId : null)
+  const { toggleSession, openContextMenu, setRenamingId, setSidebarSelection } = useUIStore.getState()
+  const isExpanded = useUIStore(s => s.expandedSessions.has(session.id))
+  const renamingId = useUIStore(s => s.renamingId === session.id ? session.id : null)
+  const splitRoot = useUIStore(s => s.splitRoot)
+  const remote = useUIStore(s => s.remoteSessionIds.has(session.id))
+  const popped = useUIStore(s => s.poppedOutSessionIds.has(session.id))
+  const sidebarCollapsed = useUIStore(s => isActive && s.sidebarCollapsed)
+  const showProviderBadges = useUIStore(s => s.showProviderBadges)
+  const { teams, tasksByTeam } = useTeamStore()
+  const isMainRepo = session.worktree_path === projectPath
+  const itemRef = useRef<HTMLDivElement>(null)
 
   // Quick notes panel open?
   const hasNotesPanel = useQuickNotesStore((s) => s.openNotePanels.has(session.id))
@@ -835,7 +838,7 @@ function ProjectItem({
                 providerSubAgents={providerSubAgentsBySession[session.id] || noSubAgents}
                 isActive={session.id === activeSessionId}
                 staggerClass={`stagger-${Math.min(i + 6, 10)}`}
-                projectId={project.id}
+                projectPath={project.path}
                 visible={treeVisible && isExpanded}
                 resumeHealth={resumeHealthBySession[session.id] || null}
               />
@@ -853,7 +856,7 @@ function ProjectItem({
                     providerSubAgents={noSubAgents}
                     isActive={session.id === activeSessionId}
                     staggerClass={`stagger-${Math.min(i + 8, 10)}`}
-                    projectId={project.id}
+                    projectPath={project.path}
                     visible={treeVisible && isExpanded}
                     resumeHealth={resumeHealthBySession[session.id] || null}
                   />

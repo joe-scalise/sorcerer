@@ -840,6 +840,9 @@ body {
 }
 
 .tree-item--session-row {
+  /* Preserve measured heights while skipping offscreen badges on sidebar resize. */
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 59px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: start;
