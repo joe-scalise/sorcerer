@@ -1,3 +1,5 @@
+import type { SessionResumeHealth } from '../shared/resume-health'
+import type { Session } from '../shared/session'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { UpdateAPI, UpdateState } from '../shared/update'
 import type { InboxCreateInput, InboxUpdateInput, InboxItem } from '../shared/inbox'
@@ -61,12 +63,8 @@ const api = {
     delete: (sessionId: string) => ipcRenderer.invoke('session:delete', sessionId),
     restart: (sessionId: string) => ipcRenderer.invoke('session:restart', sessionId),
     resume: (sessionId: string) => ipcRenderer.invoke('session:resume', sessionId),
-    resumeHealth: (sessionId: string) => ipcRenderer.invoke('session:resume-health', sessionId) as Promise<{
-      canResume: boolean
-      level: 'ok' | 'warning'
-      reason: string | null
-      guidance: string[]
-    }>,
+    resumeHealth: (sessionId: string) => ipcRenderer.invoke('session:resume-health', sessionId) as Promise<SessionResumeHealth>,
+    resumeHealthBatch: (sessionIds: string[]) => ipcRenderer.invoke('session:resume-health-batch', sessionIds) as Promise<Array<SessionResumeHealth | null>>,
     diagnostics: (sessionId: string) => ipcRenderer.invoke('session:diagnostics', sessionId) as Promise<{
       sessionId: string
       provider: string
@@ -145,27 +143,27 @@ const api = {
     onData: (sessionId: string, callback: (data: string) => void) => {
       const handler = (_event: any, data: string) => callback(data)
       ipcRenderer.on(`terminal:data:${sessionId}`, handler)
-      return () => ipcRenderer.removeListener(`terminal:data:${sessionId}`, handler)
+      return () => { ipcRenderer.removeListener(`terminal:data:${sessionId}`, handler) }
     },
     onExit: (sessionId: string, callback: (exitCode: number) => void) => {
       const handler = (_event: any, exitCode: number) => callback(exitCode)
       ipcRenderer.on(`terminal:exit:${sessionId}`, handler)
-      return () => ipcRenderer.removeListener(`terminal:exit:${sessionId}`, handler)
+      return () => { ipcRenderer.removeListener(`terminal:exit:${sessionId}`, handler) }
     },
     onResumeFailed: (callback: (data: { sessionId: string; reason: string }) => void) => {
       const handler = (_event: any, data: { sessionId: string; reason: string }) => callback(data)
       ipcRenderer.on('session:resume-failed', handler)
-      return () => ipcRenderer.removeListener('session:resume-failed', handler)
+      return () => { ipcRenderer.removeListener('session:resume-failed', handler) }
     },
     onAgentRestarted: (callback: (sessionId: string, status: string, pid: number | null) => void) => {
       const handler = (_event: any, sessionId: string, status: string, pid: number | null) => callback(sessionId, status, pid)
       ipcRenderer.on('agent:restarted', handler)
-      return () => ipcRenderer.removeListener('agent:restarted', handler)
+      return () => { ipcRenderer.removeListener('agent:restarted', handler) }
     },
     onAgentRunComplete: (callback: (agentId: string, agentName: string, preview: string, level: string) => void) => {
       const handler = (_event: any, agentId: string, agentName: string, preview: string, level: string) => callback(agentId, agentName, preview, level)
       ipcRenderer.on('agent:run-complete', handler)
-      return () => ipcRenderer.removeListener('agent:run-complete', handler)
+      return () => { ipcRenderer.removeListener('agent:run-complete', handler) }
     }
   },
 
@@ -273,11 +271,6 @@ const api = {
       mode?: 'file' | 'directory'
       filters?: Array<{ name: string; extensions: string[] }>
     }) => ipcRenderer.invoke('system:pick-path', options) as Promise<string | null>,
-    memoryUsage: () => ipcRenderer.invoke('system:memoryUsage') as Promise<{
-      totalMB: number
-      breakdown: { type: string; pid: number; mb: number }[]
-      processCount: number
-    }>,
     platform: process.platform,
     onRateLimits: (callback: (data: any) => void) => {
       const handler = (_event: any, data: any) => callback(data)
@@ -353,10 +346,15 @@ const api = {
     },
     notifySessionUpdated: (sessionId: string, status: string, pid: number | null) =>
       ipcRenderer.send('popout:sessionUpdated', sessionId, status, pid),
-    onSessionUpdated: (callback: (sessionId: string, status: string, pid: number | null) => void) => {
-      const handler = (_event: any, sessionId: string, status: string, pid: number | null) => callback(sessionId, status, pid)
+    onSessionUpdated: (callback: (sessionId: string, status: string, pid: number | null, session?: Session) => void) => {
+      const handler = (_event: any, sessionId: string, status: string, pid: number | null, session?: Session) => callback(sessionId, status, pid, session)
       ipcRenderer.on('popout:sessionUpdated', handler)
       return () => ipcRenderer.removeListener('popout:sessionUpdated', handler)
+    },
+    onFocusPanel: (callback: (panelId: string) => void) => {
+      const handler = (_event: any, panelId: string) => callback(panelId)
+      ipcRenderer.on('popout:focus-panel', handler)
+      return () => { ipcRenderer.removeListener('popout:focus-panel', handler) }
     },
     onAssignPanel: (callback: (panelId: string) => void) => {
       const handler = (_event: any, panelId: string) => callback(panelId)

@@ -1,7 +1,7 @@
 import { settingsShortcut } from '../utils/sidebarShortcuts'
-import { useState, useEffect, useRef, useCallback } from 'react'
-import { getApi } from '../api/client'
-import { MessageSquareIcon, SettingsIcon } from './icons'
+import { useState, useEffect, useMemo } from 'react'
+import { getApi, isElectron } from '../api/client'
+import { SettingsIcon } from './icons'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useUIStore } from '../stores/useUIStore'
 import { SidebarUpdate } from './Updates'
@@ -68,7 +68,7 @@ export function useUserProfile() {
   useEffect(() => {
     async function load() {
       setAvatarSrc(null)
-      const custom = await getApi().settings.get('display_name')
+      const custom = isElectron && await getApi().settings.get('display_name')
       if (custom) {
         setDisplayName(custom)
         setInitial(custom.charAt(0).toUpperCase())
@@ -79,6 +79,7 @@ export function useUserProfile() {
         setInitial(formatted.charAt(0))
       }
 
+      if (!isElectron) return
       const email = await getApi().settings.get('gravatar_email')
       if (email) {
         const url = gravatarUrl(email, 96)
@@ -94,9 +95,11 @@ export function useUserProfile() {
         setAvatarSrc(sysPic || null)
       }
     }
-    load()
-
-    const handler = () => load()
+    const handler = () => { void load().catch(() => {
+      setDisplayName('User')
+      setInitial('U')
+    }) }
+    handler()
     window.addEventListener('sorcerer:profile-updated', handler)
     return () => window.removeEventListener('sorcerer:profile-updated', handler)
   }, [])
@@ -104,349 +107,90 @@ export function useUserProfile() {
   return { displayName, initial, avatarSrc }
 }
 
-function useClock() {
-  const [now, setNow] = useState(new Date())
+function formatUptime(seconds: number): string {
+  if (seconds < 60) return '<1m'
+  const h = Math.floor(seconds / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  return h ? (m ? `${h}h ${m}m` : `${h}h`) : `${m}m`
+}
+
+function ProfileDetails({ name, width }: { name: string; width: number }) {
+  const sessions = useSessionStore(s => s.sessions)
+  const { running, since } = useMemo(() => {
+    let running = 0
+    let since = Infinity
+    for (const session of sessions) {
+      if (session.status !== 'active' || session.agentId) continue
+      running++
+      // Project terminals can have only a creation time. Resumes reset started_at.
+      const start = session.started_at ?? session.created_at
+      if (start && start > 0 && start < since) since = start
+    }
+    return { running, since: Number.isFinite(since) ? since : null }
+  }, [sessions])
+  const showClock = width >= 280
+  const [now, setNow] = useState(() => new Date())
 
   useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | null = null
-    const msUntilNextMinute = (60 - now.getSeconds()) * 1000 - now.getMilliseconds()
-
-    const initialTimeout = setTimeout(() => {
-      setNow(new Date())
-      interval = setInterval(() => setNow(new Date()), 60_000)
-    }, msUntilNextMinute)
-
-    return () => {
-      clearTimeout(initialTimeout)
-      if (interval) clearInterval(interval)
+    if (!showClock && !since) return
+    let timer: ReturnType<typeof setTimeout>
+    const tick = () => {
+      clearTimeout(timer)
+      const date = new Date()
+      setNow(date)
+      if (!document.hidden) timer = setTimeout(tick, 60_000 - date.getTime() % 60_000)
     }
-  }, [])
-
-  const time = now.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  const date = now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
-
-  return { time, date }
-}
-
-function formatUptime(startTimestamp: number): string {
-  const now = Math.floor(Date.now() / 1000)
-  const diff = now - startTimestamp
-  if (diff < 60) return 'Just now'
-  if (diff < 3600) return `${Math.floor(diff / 60)}m`
-  const h = Math.floor(diff / 3600)
-  const m = Math.floor((diff % 3600) / 60)
-  return m > 0 ? `${h}h ${m}m` : `${h}h`
-}
-
-function formatTime(timestamp: number): string {
-  return new Date(timestamp * 1000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-}
-
-function formatTokenCount(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-  return String(n)
-}
-
-function useMemoryUsage() {
-  const [memoryMB, setMemoryMB] = useState<number | null>(null)
-  useEffect(() => {
-    let mounted = true
-    const poll = () => {
-      getApi().system.memoryUsage().then((m) => {
-        if (mounted) setMemoryMB(m.totalMB)
-      }).catch(() => {})
-    }
-    poll()
-    const interval = setInterval(poll, 10_000)
-    return () => { mounted = false; clearInterval(interval) }
-  }, [])
-  return memoryMB
-}
-
-function formatMemory(mb: number): string {
-  if (mb >= 1024) return `${(mb / 1024).toFixed(1)} GB`
-  return `${mb} MB`
-}
-
-function getSessionRunStart(session: { started_at?: number | null; created_at?: number }): number | null {
-  return session.started_at || session.created_at || null
-}
-
-function normalizeProvider(provider?: string | null): string {
-  if (!provider) return 'Default'
-  const value = provider.toLowerCase()
-  if (value === 'google' || value === 'gemini') return 'Gemini'
-  if (value === 'openai') return 'OpenAI'
-  if (value === 'anthropic' || value === 'claude') return 'Claude'
-  return value.charAt(0).toUpperCase() + value.slice(1)
-}
-
-function formatProviderSummary(sessions: any[]): string {
-  const counts = new Map<string, number>()
-  for (const session of sessions) {
-    const provider = normalizeProvider(session.provider)
-    counts.set(provider, (counts.get(provider) || 0) + 1)
-  }
-
-  return Array.from(counts.entries())
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .map(([provider, count]) => `${provider} ${count}`)
-    .join(' · ')
-}
-
-function getTopProviders(sessions: any[], limit = 4): Array<{ provider: string; count: number }> {
-  const counts = new Map<string, number>()
-  for (const session of sessions) {
-    const provider = normalizeProvider(session.provider)
-    counts.set(provider, (counts.get(provider) || 0) + 1)
-  }
-
-  return Array.from(counts.entries())
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, limit)
-    .map(([provider, count]) => ({ provider, count }))
-}
-
-function StatsPopover({ sessions, containerRef, onClose, pinned, onTogglePin }: { sessions: any[]; containerRef: React.RefObject<HTMLDivElement | null>; onClose: () => void; pinned: boolean; onTogglePin: () => void }) {
-  const popoverRef = useRef<HTMLDivElement>(null)
-  const memoryMB = useMemoryUsage()
-
-  // Today boundary (midnight local time) in unix seconds
-  const todayStart = Math.floor(new Date().setHours(0, 0, 0, 0) / 1000)
-
-  const liveSessions = sessions.filter((s) => s.status !== 'deleted' && s.status !== 'archived')
-  const activeSessions = liveSessions.filter((s) => s.status === 'active')
-  const idleSessions = liveSessions.filter((s) => s.status === 'idle')
-  const todaySessions = liveSessions.filter((s) => s.created_at && s.created_at >= todayStart)
-  const activeProviders = new Set(activeSessions.map((s) => normalizeProvider(s.provider)))
-  const todayProviders = new Set(todaySessions.map((s) => normalizeProvider(s.provider)))
-  const todayProviderSummary = formatProviderSummary(todaySessions)
-  const activeProviderSummary = formatProviderSummary(activeSessions)
-  const topTodayProviders = getTopProviders(todaySessions)
-
-  // Oldest active session for "running since"
-  const earliestActive = activeSessions
-    .filter((s) => getSessionRunStart(s))
-    .sort((a, b) => (getSessionRunStart(a) || 0) - (getSessionRunStart(b) || 0))[0]
-  const earliestActiveStart = earliestActive ? getSessionRunStart(earliestActive) : null
-
-  // Close on click outside
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      const target = e.target as Node
-      const insidePopover = !!popoverRef.current?.contains(target)
-      const insideTrigger = !!containerRef.current?.contains(target)
-      if (!insidePopover && !insideTrigger) {
-        onClose()
-      }
-    }
-    const timer = setTimeout(() => document.addEventListener('mousedown', handler), 0)
+    tick()
+    document.addEventListener('visibilitychange', tick)
     return () => {
       clearTimeout(timer)
-      document.removeEventListener('mousedown', handler)
+      document.removeEventListener('visibilitychange', tick)
     }
-  }, [containerRef, onClose])
+  }, [showClock, since])
 
-  // Close on Escape
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [onClose])
+  const start = since ? new Date(since * 1000) : null
+  const timeOptions = { hour: 'numeric', minute: '2-digit' } as const
+  const startLabel = start?.toDateString() === now.toDateString()
+    ? start.toLocaleTimeString([], timeOptions)
+    : start?.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  const elapsed = since ? formatUptime(now.getTime() / 1000 - since) : null
+  const summary = `${running} running ${running === 1 ? 'session' : 'sessions'}`
+  const details = start ? `${summary}. Active since ${start.toLocaleString()} (${elapsed})` : summary
 
-  return (
-    <div className="stats-popover" ref={popoverRef}>
-      <div className="stats-popover-header">
-        Today's Activity
-        <div className="stats-popover-header-actions">
-          <button
-            className={`stats-popover-pin ${pinned ? 'stats-popover-pin--active' : ''}`}
-            onClick={onTogglePin}
-            title={pinned ? 'Unpin stats' : 'Pin stats to sidebar'}
-          >
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><path d="M4.146.146A.5.5 0 0 1 4.5 0h7a.5.5 0 0 1 .5.5c0 .68-.342 1.174-.646 1.479-.126.125-.25.224-.354.298v4.431l.078.048c.203.127.476.314.751.555C12.36 7.775 13 8.527 13 9.5a.5.5 0 0 1-.5.5h-4v4.5a.5.5 0 0 1-1 0V10h-4a.5.5 0 0 1-.5-.5c0-.973.64-1.725 1.17-2.189A5.921 5.921 0 0 1 5 6.708V2.277a2.77 2.77 0 0 1-.354-.298C4.342 1.674 4 1.179 4 .5a.5.5 0 0 1 .146-.354z"/></svg>
-          </button>
-        </div>
-      </div>
-      <div className="stats-popover-header stats-popover-header--sub">Sorcerer Sessions</div>
-      <div className="stats-popover-grid">
-        <div className="stats-popover-stat">
-          <span className="stats-popover-value">{activeSessions.length}</span>
-          <span className="stats-popover-label">Active now</span>
-        </div>
-        <div className="stats-popover-stat">
-          <span className="stats-popover-value">{todaySessions.length}</span>
-          <span className="stats-popover-label">Created today</span>
-        </div>
-        <div className="stats-popover-stat">
-          <span className="stats-popover-value">{idleSessions.length}</span>
-          <span className="stats-popover-label">Idle now</span>
-        </div>
-        <div className="stats-popover-stat">
-          <span className="stats-popover-value">{todayProviders.size}</span>
-          <span className="stats-popover-label">Providers today</span>
-        </div>
-      </div>
-      {earliestActiveStart && (
-        <div className="stats-popover-uptime">
-          <span className="stats-popover-uptime-label">Active since</span>
-          <span className="stats-popover-uptime-value">
-            {formatTime(earliestActiveStart)} ({formatUptime(earliestActiveStart)})
-          </span>
+  return <>
+    <div className="user-info">
+      <div className="user-name" title={name}>{name}</div>
+      {running > 0 && (
+        <div className="user-status" title={details} role="group" aria-label={details}>
+          {start ? <>
+            <span className="user-status-start">Active since {startLabel}</span>
+            <span className="user-status-elapsed">{elapsed}</span>
+          </> : summary}
         </div>
       )}
-      <div className="stats-popover-header stats-popover-header--sub">Provider Mix</div>
-      <div className="stats-popover-grid">
-        {topTodayProviders.length > 0 ? (
-          topTodayProviders.map(({ provider, count }) => (
-            <div key={provider} className="stats-popover-stat">
-              <span className="stats-popover-value">{count}</span>
-              <span className="stats-popover-label">{provider} today</span>
-            </div>
-          ))
-        ) : (
-          <div className="stats-popover-stat">
-            <span className="stats-popover-value">0</span>
-            <span className="stats-popover-label">No sessions today</span>
-          </div>
-        )}
-      </div>
-      <div className="stats-popover-footer">
-        {todayProviderSummary || 'No sessions created today'}
-      </div>
-      <div className="stats-popover-footer">
-        {activeProviders.size > 0 ? `Active now: ${activeProviderSummary}` : 'No active sessions'}
-        {memoryMB !== null && <> · {formatMemory(memoryMB)}</>}
-      </div>
     </div>
-  )
-}
-
-export function PinnedStats() {
-  const sessions = useSessionStore((s) => s.sessions)
-  const todayStart = Math.floor(new Date().setHours(0, 0, 0, 0) / 1000)
-  const liveSessions = sessions.filter((s) => s.status !== 'deleted' && s.status !== 'archived')
-  const activeCount = liveSessions.filter((s) => s.status === 'active').length
-  const todayCount = liveSessions.filter((s) => s.created_at && s.created_at >= todayStart).length
-  const providerCount = new Set(liveSessions.map((s) => normalizeProvider(s.provider))).size
-  const earliestActive = liveSessions
-    .filter((s) => s.status === 'active')
-    .filter((s) => getSessionRunStart(s))
-    .sort((a, b) => (getSessionRunStart(a) || 0) - (getSessionRunStart(b) || 0))[0]
-  const earliestActiveStart = earliestActive ? getSessionRunStart(earliestActive) : null
-
-  return (
-    <div className="pinned-stats">
-      <div className="pinned-stats-row">
-        <span className="pinned-stats-item">
-          <span className="pinned-stats-value">{activeCount.toLocaleString()}</span>
-          <span className="pinned-stats-label">active</span>
-        </span>
-        <span className="pinned-stats-item">
-          <span className="pinned-stats-value">{todayCount.toLocaleString()}</span>
-          <span className="pinned-stats-label">today</span>
-        </span>
-        <span className="pinned-stats-item">
-          <span className="pinned-stats-value">{providerCount.toLocaleString()}</span>
-          <span className="pinned-stats-label">providers</span>
-        </span>
-        <span className="pinned-stats-period">
-          {earliestActiveStart ? `since ${formatUptime(earliestActiveStart)}` : 'all providers'}
-        </span>
+    {showClock && (
+      <div className="footer-clock">
+        <span className="footer-clock-time">{now.toLocaleTimeString([], timeOptions)}</span>
+        {width >= 320 && <span className="footer-clock-date">{now.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })}</span>}
       </div>
-    </div>
-  )
+    )}
+  </>
 }
 
-export function useStatsPinned() {
-  const [pinned, setPinned] = useState(() => localStorage.getItem('sorcerer-stats-pinned') === 'true')
-  const togglePin = useCallback(() => {
-    setPinned((prev) => {
-      const next = !prev
-      localStorage.setItem('sorcerer-stats-pinned', String(next))
-      return next
-    })
-  }, [])
-  return { pinned, togglePin }
-}
-
-export function SidebarFooter({ collapsed, width = 260, pinned, togglePin }: { collapsed: boolean; width?: number; pinned: boolean; togglePin: () => void }) {
-  const sessions = useSessionStore((s) => s.sessions)
-  const openDialog = useUIStore((s) => s.openDialog)
-  const showFeedbackIcon = useUIStore((s) => s.showFeedbackIcon)
+export function SidebarFooter({ collapsed, width }: { collapsed: boolean; width: number }) {
+  const openDialog = useUIStore(s => s.openDialog)
   const { displayName, initial, avatarSrc } = useUserProfile()
-  const { time, date } = useClock()
-  const [showStats, setShowStats] = useState(false)
-
-  const activeCount = sessions.filter((s) => s.status === 'active').length
-
-  // Activity level for presence ring: 0 = none, 1 = low, 2 = high
-  const activityLevel = activeCount === 0 ? 0 : activeCount <= 2 ? 1 : 2
-
-  // Responsive breakpoints based on sidebar width
-  const showClock = width >= 280
-  const showClockDate = width >= 320
-  const compact = width < 220
-
-  const handleCloseStats = useCallback(() => setShowStats(false), [])
-  const statsTriggerRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (collapsed) setShowStats(false)
-  }, [collapsed])
-
-  if (collapsed) {
-    return (
-      <div className="sidebar-footer sidebar-footer--collapsed stagger-10">
-        <SidebarUpdate />
-        {showFeedbackIcon && (
-          <button className="footer-icon-btn" onClick={() => openDialog('feedback')} title="Give feedback">
-            <MessageSquareIcon />
-          </button>
-        )}
-        <button className="footer-settings-btn" onClick={() => openDialog('settings')} aria-label="Settings" title={`Settings (${settingsShortcut})`}>
-          <SettingsIcon />
-        </button>
-      </div>
-    )
-  }
+  const mode = collapsed ? ' sidebar-footer--collapsed' : width < 220 ? ' sidebar-footer--compact' : ''
 
   return (
-    <div className={`sidebar-footer stagger-10${compact ? ' sidebar-footer--compact' : ''}`}>
-      {showStats && <StatsPopover sessions={sessions} containerRef={statsTriggerRef} onClose={handleCloseStats} pinned={pinned} onTogglePin={togglePin} />}
-      <div ref={statsTriggerRef}>
-        <button
-          className="avatar-ring-btn"
-          data-activity={activityLevel}
-          onClick={() => setShowStats((current) => !current)}
-          aria-label="Toggle session stats"
-        >
-          <span className="avatar-ring" />
-          {avatarSrc ? (
-            <img className="user-avatar user-avatar--img" src={avatarSrc} alt={displayName} />
-          ) : (
-            <div className="user-avatar">{initial}</div>
-          )}
-        </button>
-      </div>
-      <div className="user-info">
-        <div className="user-info-row">
-          <div className="user-name">{displayName}</div>
-          {showFeedbackIcon && (
-            <button className="footer-icon-btn footer-icon-btn--inline" onClick={() => openDialog('feedback')} title="Give feedback">
-              <MessageSquareIcon />
-            </button>
-          )}
-        </div>
-      </div>
-      {showClock && (
-        <div className="footer-clock">
-          <span className="footer-clock-time">{time}</span>
-          {showClockDate && <span className="footer-clock-date">{date}</span>}
-        </div>
-      )}
+    <div className={`sidebar-footer stagger-10${mode}`}>
+      {!collapsed && <>
+        {avatarSrc
+          ? <img className="user-avatar user-avatar--img" src={avatarSrc} alt="" />
+          : <div className="user-avatar" aria-hidden="true">{initial}</div>}
+        <ProfileDetails name={displayName} width={width} />
+      </>}
       <SidebarUpdate />
       <button className="footer-settings-btn" onClick={() => openDialog('settings')} aria-label="Settings" title={`Settings (${settingsShortcut})`}>
         <SettingsIcon />

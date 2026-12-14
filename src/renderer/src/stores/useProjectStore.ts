@@ -9,7 +9,6 @@ interface ProjectState {
   loading: boolean
 
   loadProjects: () => Promise<void>
-  addProject: () => Promise<Project | null>
   addProjectByPath: (path: string, name?: string) => Promise<Project | null>
   removeProject: (id: string) => Promise<void>
   updateProject: (id: string, updates: { name?: string; setup_script?: string | null; group_id?: string | null }) => Promise<void>
@@ -41,28 +40,14 @@ export const useProjectStore = create<ProjectState>((set) => ({
     }
   },
 
-  addProject: async () => {
-    try {
-      const project = await getApi().project.add()
-      if (!project) return null
-      set((state) => ({ projects: [project, ...state.projects] }))
-      return project
-    } catch (err) {
-      console.error('[project-store] addProject failed:', err)
-      return null
-    }
-  },
-
   addProjectByPath: async (path: string, name?: string) => {
-    try {
-      const project = await getApi().project.addPath(path, name)
-      if (!project) return null
-      set((state) => ({ projects: [project, ...state.projects] }))
-      return project
-    } catch (err) {
-      console.error('[project-store] addProjectByPath failed:', err)
-      return null
-    }
+    const project = await getApi().project.addPath(path, name)
+    if (!project) return null
+    // The backend returns the existing row for an already registered folder.
+    set(state => state.projects.some(item => item.id === project.id)
+      ? state
+      : { projects: [project, ...state.projects] })
+    return project
   },
 
   removeProject: async (id: string) => {

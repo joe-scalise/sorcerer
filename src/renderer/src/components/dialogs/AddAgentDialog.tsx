@@ -228,11 +228,6 @@ export function AddAgentDialog() {
             </DialogField>
           )}
         </div>
-        {selectedProvider?.apiKeyEnv && (
-          <div className="dialog-hint" style={{ marginTop: 4 }}>
-            Requires <code style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>{selectedProvider.apiKeyEnv}</code> in your environment.
-          </div>
-        )}
         {selectedProvider?.usesFallbackModels && selectedProvider.supportsModelOverride && (
           <div className="dialog-hint" style={{ marginTop: 4 }}>
             Using bundled model suggestions. You can still enter any model manually.

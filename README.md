@@ -36,15 +36,18 @@ Requires a supported AI CLI tool installed, such as [Claude Code](https://docs.a
 
 ## Features
 
+- **Workspace** — Click Workspace in the title bar to filter sessions by project and status. Review highlights idle sessions with nonzero exits or known resume warnings. With no split open, choose Pair sessions, pick the left and right sessions, then open the split. Neither session is restarted.
+- **Quick switch** — Press Ctrl+K and type a project, session, branch, provider or model. Combine terms to narrow the list. Use the arrow keys and Enter to open a result. Escape clears the query, then closes search.
 - **Multi-session management** — Run multiple AI agent sessions side-by-side with persistent terminals
 - **Project & worktree isolation** — Automatically create git worktrees so each session works in its own branch
 - **Split view** — View and interact with multiple sessions simultaneously. Use a panel's menu → **Expand horizontally** or **Expand vertically** to extend it across a neighboring split while keeping the other panels visible. Available directions depend on the surrounding layout.
 - **Team awareness** — Monitor provider-specific integrations such as Claude Code teams and tasks
-- **Projects-first workspace** — Organize coding sessions and terminals around your projects
+- **Projects** — Use the folder button beside **Projects** (`Ctrl+P`) to add an existing folder. The **+** on a project starts a session there. The compose button beside **Quick switch** (`Ctrl+N`) uses the current project.
+- **Active since** — See when the oldest running project session or terminal started. Hover over the time for the running count and full start date.
 - **Session recovery** — Resume previous sessions, detect orphaned worktrees, recover from crashes
 - **Quick Notes** — Per-session scratchpad that persists across restarts
 - **Personal Inbox** — Capture ideas and to-dos in a collapsible right dock, with optional projects, pins, manual done/archive actions, and CSV export of the current view. Press `Ctrl+Shift+I` to capture; inbox items stay independent of sessions.
-- **Remote access** — Built-in HTTP + WebSocket server with token auth for browser-based access
+- **Remote access** — Connect from a browser using the built-in HTTP and WebSocket server. Enter project paths on the host computer and change desktop preferences on that computer.
 - **Android companion** — Pair a sideloaded, device-scoped remote-control app over a trusted LAN or VPN
 - **Cross-platform** — Windows, macOS, and Linux
 

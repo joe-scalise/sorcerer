@@ -23,6 +23,8 @@ export function ParticleCanvas({ count, color, brightness = 1, className }: Part
     if (!ctx) return
 
     let raf: number
+    let width = 0
+    let height = 0
     let particles: Particle[] = []
     const getThemeColor = () =>
       getComputedStyle(canvas).getPropertyValue('--accent').trim() ||
@@ -41,6 +43,8 @@ export function ParticleCanvas({ count, color, brightness = 1, className }: Part
 
     function resize() {
       const rect = canvas!.getBoundingClientRect()
+      width = rect.width
+      height = rect.height
       const dpr = window.devicePixelRatio || 1
       canvas!.width = rect.width * dpr
       canvas!.height = rect.height * dpr
@@ -53,9 +57,8 @@ export function ParticleCanvas({ count, color, brightness = 1, className }: Part
       life = 0; maxLife = 0; wobbleSpeed = 0; wobbleAmp = 0
 
       reset() {
-        const rect = canvas!.getBoundingClientRect()
-        this.x = Math.random() * rect.width
-        this.y = rect.height + Math.random() * 60
+        this.x = Math.random() * width
+        this.y = height + Math.random() * 60
         this.size = Math.random() * 1.5 + 0.4
         this.speedY = -(Math.random() * 0.4 + 0.1)
         this.drift = (Math.random() - 0.5) * 0.2
@@ -98,15 +101,14 @@ export function ParticleCanvas({ count, color, brightness = 1, className }: Part
 
     function init() {
       resize()
-      const rect = canvas!.getBoundingClientRect()
-      const area = rect.width * rect.height
+      const area = width * height
       const n = count ?? Math.max(8, Math.floor(area / 12000))
       particles = []
       for (let i = 0; i < n; i++) {
         const p = new Particle()
         p.reset()
         // Scatter initial positions across the canvas
-        p.y = Math.random() * rect.height
+        p.y = Math.random() * height
         p.life = Math.random() * p.maxLife * 0.5
         p.opacity = p.maxOpacity * 0.5
         p.fadeIn = false
@@ -115,8 +117,7 @@ export function ParticleCanvas({ count, color, brightness = 1, className }: Part
     }
 
     function animate() {
-      const rect = canvas!.getBoundingClientRect()
-      ctx!.clearRect(0, 0, rect.width, rect.height)
+      ctx!.clearRect(0, 0, width, height)
       for (const p of particles) {
         p.update()
         p.draw(ctx!)
@@ -124,8 +125,16 @@ export function ParticleCanvas({ count, color, brightness = 1, className }: Part
       raf = requestAnimationFrame(animate)
     }
 
+    const motion = window.matchMedia('(prefers-reduced-motion: reduce)')
+    function syncAnimation() {
+      cancelAnimationFrame(raf)
+      if (motion.matches || document.hidden) ctx!.clearRect(0, 0, width, height)
+      else animate()
+    }
     init()
-    animate()
+    syncAnimation()
+    motion.addEventListener('change', syncAnimation)
+    document.addEventListener('visibilitychange', syncAnimation)
 
     const ro = new ResizeObserver(() => {
       resize()
@@ -134,6 +143,8 @@ export function ParticleCanvas({ count, color, brightness = 1, className }: Part
 
     return () => {
       cancelAnimationFrame(raf)
+      motion.removeEventListener('change', syncAnimation)
+      document.removeEventListener('visibilitychange', syncAnimation)
       ro.disconnect()
       window.removeEventListener('sorcerer:themeChange', onThemeChange)
     }

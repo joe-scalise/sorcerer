@@ -12,21 +12,29 @@ const mocks = vi.hoisted(() => ({
   divergence: vi.fn(),
   createSession: vi.fn(),
   landOnMain: vi.fn(),
-  addProject: vi.fn(),
+  desktop: true,
+  pickPath: vi.fn(),
+  revealProject: vi.fn(),
+  addToast: vi.fn(),
   addProjectByPath: vi.fn(),
-  provider: { id: 'claude', name: 'Claude', models: ['sonnet'], supportsModelOverride: true, defaultModel: 'sonnet' }
+  provider: { id: 'claude', name: 'Claude', apiKeyEnv: 'ANTHROPIC_API_KEY', models: ['sonnet'], supportsModelOverride: true, defaultModel: 'sonnet' }
 }))
 
 vi.mock('../../../stores/useUIStore', () => ({
   useUIStore: (selector?: (state: typeof mocks.ui) => unknown) => selector ? selector(mocks.ui) : mocks.ui
 }))
 vi.mock('../../../stores/useProjectStore', () => ({
-  useProjectStore: () => ({ projects: [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }], addProject: mocks.addProject, addProjectByPath: mocks.addProjectByPath })
+  useProjectStore: () => ({ projects: [{ id: 'a', name: 'Alpha', path: 'C:\\Repos\\Real Folder\\' }, { id: 'b', name: 'Beta', path: '/beta' }], addProjectByPath: mocks.addProjectByPath })
 }))
 vi.mock('../../../stores/useSessionStore', () => ({
   useSessionStore: () => ({ sessions: [{ id: 'a', name: 'Feature' }], createSession: mocks.createSession, landOnMain: mocks.landOnMain })
 }))
-vi.mock('../../../api/client', () => ({ getApi: () => ({ project: { checkGit: mocks.checkGit }, session: { divergence: mocks.divergence } }) }))
+vi.mock('../../../api/client', () => ({
+  get isElectron() { return mocks.desktop },
+  getApi: () => ({ system: { platform: 'win32', pickPath: mocks.pickPath }, project: { checkGit: mocks.checkGit }, session: { divergence: mocks.divergence } })
+}))
+vi.mock('../../../utils/revealProject', () => ({ revealProject: mocks.revealProject }))
+vi.mock('../../../stores/useToastStore', () => ({ useToastStore: { getState: () => ({ addToast: mocks.addToast }) } }))
 vi.mock('../../../hooks/useProviders', () => ({
   useProviders: () => ({ detectedProviders: [mocks.provider], defaultProvider: mocks.provider, getProvider: () => mocks.provider, loading: false })
 }))
@@ -46,6 +54,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.clearAllMocks()
   mocks.ui.activeDialog = 'new-session'
+  mocks.desktop = true
   mocks.ui.dialogTargetId = 'a'
   mocks.checkGit.mockResolvedValue({ hasGit: true, hasCommits: true })
   HTMLElement.prototype.scrollIntoView = vi.fn()
@@ -60,6 +69,21 @@ afterEach(async () => {
 })
 
 describe('creation and landing workflows', () => {
+  it('previews the actual branch for a custom project label and submits the readable session name', async () => {
+    mocks.createSession.mockResolvedValueOnce({ session: null, error: 'Test' })
+    await act(async () => root.render(<NewSessionDialog />))
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Session name"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '  Review auth  ')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(host.querySelector('.dialog-readonly')?.textContent).toBe('Alpha')
+    expect(host.querySelector('.dialog-hint-mono')?.textContent).toBe('Real-Folder/Review-auth')
+    expect(host.textContent).not.toContain('Requires ANTHROPIC_API_KEY')
+    await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(mocks.createSession.mock.calls[0].slice(0, 3)).toEqual(['a', 'Review auth', false])
+  })
+
   it('discards stale Git results when switching projects', async () => {
     const first = deferred<{ hasGit: boolean; hasCommits: boolean }>()
     const second = deferred<{ hasGit: boolean; hasCommits: boolean }>()
@@ -129,6 +153,59 @@ describe('creation and landing workflows', () => {
     expect(mocks.ui.closeDialog).not.toHaveBeenCalled()
   })
 
+  it('keeps browsing separate from adding, and selects the existing project without renaming it', async () => {
+    mocks.ui.activeDialog = 'add-project'
+    mocks.pickPath.mockResolvedValueOnce('/work/alpha/')
+    const existing = { id: 'a', name: 'Alpha', path: '/work/alpha' }
+    mocks.addProjectByPath.mockResolvedValueOnce(existing)
+    await act(async () => root.render(<AddProjectDialog />))
+    await act(async () => host.querySelector<HTMLButtonElement>('.dialog-browse-btn')!.click())
+    expect(host.querySelector<HTMLInputElement>('input')!.value).toBe('/work/alpha/')
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Project name"]')!.placeholder).toBe('alpha')
+    expect(mocks.addProjectByPath).not.toHaveBeenCalled()
+    await act(async () => host.querySelector<HTMLButtonElement>('[type=submit]')!.click())
+    expect(mocks.addProjectByPath).toHaveBeenCalledExactlyOnceWith('/work/alpha/', undefined)
+    expect(mocks.revealProject).toHaveBeenCalledWith(existing)
+    expect(mocks.addToast).toHaveBeenCalledWith(expect.stringContaining('already'), 'info')
+    expect(mocks.ui.closeDialog).toHaveBeenCalledOnce()
+  })
+
+  it('distinguishes picker errors from cancellation and keeps the path editable', async () => {
+    mocks.ui.activeDialog = 'add-project'
+    mocks.pickPath.mockResolvedValueOnce(null).mockRejectedValueOnce(new Error('Picker failed'))
+    await act(async () => root.render(<AddProjectDialog />))
+    const browse = host.querySelector<HTMLButtonElement>('.dialog-browse-btn')!
+    await act(async () => browse.click())
+    expect(host.querySelector('[role=alert]')).toBeNull()
+    await act(async () => browse.click())
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('folder picker')
+    expect(host.querySelector('fieldset')!.disabled).toBe(false)
+    expect(mocks.addProjectByPath).not.toHaveBeenCalled()
+    expect(mocks.ui.closeDialog).not.toHaveBeenCalled()
+  })
+
+  it('asks remote clients for a host folder and allows retry after a failed add', async () => {
+    mocks.ui.activeDialog = 'add-project'
+    mocks.desktop = false
+    mocks.addProjectByPath.mockRejectedValueOnce(new Error('not a folder')).mockResolvedValueOnce({ id: 'c', name: 'Gamma' })
+    await act(async () => root.render(<AddProjectDialog />))
+    expect(host.querySelector('.dialog-browse-btn')).toBeNull()
+    expect(host.textContent).toContain('computer running Sorcerer')
+    const input = host.querySelector<HTMLInputElement>('input')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, ' /work/gamma ')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    const submit = host.querySelector<HTMLButtonElement>('[type=submit]')!
+    await act(async () => submit.click())
+    expect(host.querySelector('[role=alert]')?.textContent).toContain('Could not add this folder')
+    expect(mocks.ui.closeDialog).not.toHaveBeenCalled()
+    await act(async () => submit.click())
+    expect(mocks.addProjectByPath).toHaveBeenCalledWith('/work/gamma', undefined)
+    expect(mocks.revealProject).toHaveBeenCalledWith({ id: 'c', name: 'Gamma' })
+    expect(mocks.ui.closeDialog).toHaveBeenCalledOnce()
+  })
+
   it.each(['missing', 'rejected'])('never reports a healthy branch for a %s divergence response', async (kind) => {
     mocks.ui.activeDialog = 'land-session'
     if (kind === 'missing') mocks.divergence.mockResolvedValueOnce(null)
@@ -154,7 +231,7 @@ describe('creation and landing workflows', () => {
   it('keeps project browsing open while the operation is in progress', async () => {
     mocks.ui.activeDialog = 'add-project'
     const pending = deferred<null>()
-    mocks.addProject.mockReturnValueOnce(pending.promise)
+    mocks.pickPath.mockReturnValueOnce(pending.promise)
     await act(async () => root.render(<AddProjectDialog />))
     await act(async () => host.querySelector<HTMLButtonElement>('.dialog-browse-btn')?.click())
     await act(async () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))

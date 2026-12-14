@@ -8,10 +8,7 @@ import { useUIStore } from '../../stores/useUIStore'
 vi.mock('../../features', () => ({ getFeatures: () => ({ standaloneAgents: false }) }))
 vi.mock('../AgentTree', () => ({ AgentTree: () => null }))
 vi.mock('../ProjectTree', () => ({ ProjectTree: () => <div data-tree /> }))
-vi.mock('../SidebarFooter', () => ({
-  SidebarFooter: () => <footer />,
-  useStatsPinned: () => ({ pinned: false, togglePin: vi.fn() })
-}))
+vi.mock('../SidebarFooter', () => ({ SidebarFooter: () => <footer /> }))
 vi.mock('../../stores/useSessionStore', () => ({ useSessionStore: () => ({ sessions: [] }) }))
 vi.mock('../../stores/useAgentStore', () => ({
   useAgentStore: (selector?: Function) => {

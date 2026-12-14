@@ -123,10 +123,11 @@ export function SearchIcon(props: IconProps) {
   )
 }
 
-export function MessageSquareIcon(props: IconProps) {
+export function ComposeIcon(props: IconProps) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" {...props}>
-      <path d="M21 15a2 2 0 0 1-2 2H8l-5 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      <path d="M11 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-6" />
+      <path d="m18 3-9 9-1 4 4-1 9-9a2.12 2.12 0 0 0-3-3Z" />
     </svg>
   )
 }

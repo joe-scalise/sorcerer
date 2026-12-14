@@ -1,10 +1,10 @@
-import { sidebarDialogShortcut } from '../utils/sidebarShortcuts'
 import { useEffect, useRef, useCallback, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { getApi } from '../api/client'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
+import { useUIStore } from '../stores/useUIStore'
 import { getAppliedTheme, toXtermTheme, type SorcererTheme } from '../themes'
 import '@xterm/xterm/css/xterm.css'
 
@@ -12,6 +12,7 @@ interface TerminalViewProps {
   sessionId: string
   pid?: number | null
   isFocused?: boolean
+  isFocusOverlay?: boolean
 }
 
 // Cache terminal instances so they survive React re-renders
@@ -67,7 +68,15 @@ export function focusTerminal(sessionId: string): void {
   if (cached) cached.terminal.focus()
 }
 
-export function TerminalView({ sessionId, pid, isFocused }: TerminalViewProps) {
+export function TerminalView(props: TerminalViewProps) {
+  // A cached xterm has one DOM owner. Unmount only the covered attachment
+  // so closing Focus Mode reattaches the live terminal to its original pane.
+  const covered = useUIStore(state => state.focusModeSessionId === props.sessionId)
+  if (covered && !props.isFocusOverlay) return null
+  return <AttachedTerminal {...props} />
+}
+
+function AttachedTerminal({ sessionId, pid, isFocused }: TerminalViewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const cleanupRef = useRef<(() => void) | null>(null)
   const attach = useCallback(() => {
@@ -122,10 +131,6 @@ export function TerminalView({ sessionId, pid, isFocused }: TerminalViewProps) {
           }).catch(() => {})
           return false
         }
-        // Let the workspace open Add project and Settings from a focused terminal.
-        if (sidebarDialogShortcut(e)) {
-          return false
-        }
         // Let Ctrl+B bubble up to the window handler for sidebar toggle
         if (e.ctrlKey && e.key === 'b' && e.type === 'keydown') {
           return false
@@ -161,7 +166,9 @@ export function TerminalView({ sessionId, pid, isFocused }: TerminalViewProps) {
         if (useSessionStore.getState().sessions.some((s) => s.id === sessionId)) {
           // The store replaces this run with the idle panel and disposes its
           // terminal, even when the user is currently viewing another session.
-          useSessionStore.getState().updateSessionInStore(sessionId, { status: 'idle', pid: null })
+          useSessionStore.getState().updateSessionInStore(sessionId, {
+            status: 'idle', pid: null, last_exit_code: exitCode, last_exited_at: Math.floor(Date.now() / 1000)
+          })
           return
         }
         // Check if this is a scheduled agent — if so, don't show exit overlay
@@ -247,7 +254,8 @@ export function TerminalView({ sessionId, pid, isFocused }: TerminalViewProps) {
     const cached = terminalCache.get(sessionId)
     if (cached) {
       const frame = requestAnimationFrame(() => {
-        cached.terminal.focus()
+        // Leaving Focus Mode for Ctrl+K reattaches this pane beneath the search field.
+        if (!document.activeElement?.matches('.search-input')) cached.terminal.focus()
       })
       return () => cancelAnimationFrame(frame)
     }

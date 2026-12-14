@@ -13,11 +13,12 @@ import { WorktreeService } from './services/worktree-service'
 import { FileWatcherService } from './services/file-watcher-service'
 import { PopoutService } from './services/popout-service'
 import { getProviderRunner } from './services/provider-runners'
+import { persistSessionExit } from './services/session-exit'
 import { registerIPC, getGlobalApiServer } from './ipc/handlers'
 import { UpdateService } from './services/update-service'
 import { flushUpdateDrafts } from './services/update-restart'
 import { waitForUpdateTasks } from './services/wait-for-update-tasks'
-import { syncWorktrees, checkResumeFailed, canRecoverSessionByCwd, persistCodexSessionIdentity, markSessionResumeState, reconcileCodexSessions, persistSessionExitSummary, resolveSessionWorkingDirectory, resolveCodexExitThreadIdentity, codexThreadBelongsToCwd } from './ipc/shared-handlers'
+import { syncWorktrees, checkResumeFailed, canRecoverSessionByCwd, persistCodexSessionIdentity, markSessionResumeState, reconcileCodexSessions, resolveSessionWorkingDirectory, resolveCodexExitThreadIdentity, codexThreadBelongsToCwd } from './ipc/shared-handlers'
 import { AgentOrchestrator } from './services/agent-orchestrator'
 import { cancelProviderRefresh, refreshProviders as refreshProviderRegistry } from './services/provider-registry'
 import { isExternalWebUrl, secureWindowContents } from './window-security'
@@ -372,34 +373,24 @@ async function createWindow(): Promise<void> {
   })
 
   // Detect failed resumes (e.g. "No conversation found to continue")
-  ptyService.onExit((sessionId, exitCode, stopRequested) => {
+  ptyService.onExit((sessionId, exitCode, stopRequested, launched) => {
     liveIdentities.get(sessionId)?.stop()
     liveIdentities.delete(sessionId)
     const scrollbackText = ptyService.scrollback.getScrollback(sessionId)
-    const reason = checkResumeFailed(sessionId, scrollbackText, stopRequested)
+    const reason = checkResumeFailed(sessionId, scrollbackText, stopRequested || !launched)
     let session: any | undefined
     try {
       session = dbService.getSession(sessionId)
       const agent = session ? null : dbService.getAgent(sessionId)
 
-      if (session && session.status !== 'archived' && session.status !== 'deleted') {
-        dbService.updateSession(sessionId, { status: 'idle', pid: null })
+      if (session) {
+        const saved = persistSessionExit(dbService, session, scrollbackText, exitCode,
+          launched ? getProviderRunner(session.provider || 'claude').sessionBackend : undefined,
+          () => resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
+        )
+        if (saved) popoutService.publishSession(saved)
       } else if (agent) {
         dbService.updateAgent(sessionId, { status: 'idle', pid: null })
-      }
-
-      if (session) {
-        persistSessionExitSummary(dbService, sessionId, scrollbackText, exitCode)
-        const backend = getProviderRunner(session.provider || 'claude').sessionBackend
-        if (backend && session.type !== 'quick-terminal') {
-          const cwd = resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
-          const valid = !!cwd && backend.validate(session.provider_session_id, cwd)
-          dbService.updateSession(sessionId, {
-            resume_status: valid ? 'ready' : 'degraded',
-            resume_reason: valid ? null : `${backend.label} was not saved or no longer matches the working directory.`,
-            provider_session_validated_at: valid ? Math.floor(Date.now() / 1000) : null
-          })
-        }
       }
     } catch (err) {
       console.error(`[pty-exit] ${sessionId}: failed to persist exit state`, err)
@@ -408,7 +399,7 @@ async function createWindow(): Promise<void> {
     }
 
     let persistenceTask: Promise<void> | undefined
-    if (session && session.provider === 'codex' && session.type !== 'quick-terminal') {
+    if (launched && session && session.provider === 'codex' && session.type !== 'quick-terminal') {
       const cwd = resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
       const allowCwdRecovery = canRecoverSessionByCwd(dbService, session)
       persistenceTask = (async () => {
@@ -810,10 +801,10 @@ ipcMain.handle('popout:open', (_e, panelType: string, panelId: string, entityNam
     if (project) projectName = project.name as string
   }
 
-  const { win, windowId } = popoutService.open({ panelType, panelId, entityName, themeId, projectName, branch })
+  const { win, windowId, created } = popoutService.open({ panelType, panelId, entityName, themeId, projectName, branch })
 
   // Register the pop-out window as a listener for terminal data
-  if (panelType === 'terminal' && !panelId.startsWith('quicknotes:')) {
+  if (created && panelType === 'terminal' && !panelId.startsWith('quicknotes:')) {
     const wc = win.webContents
     ptyService.addListener(panelId, wc)
     win.on('closed', () => {
@@ -845,12 +836,14 @@ ipcMain.handle('popout:getEntities', (_e, panelIds: string[]) => {
   return collectPopoutEntities(panelIds)
 })
 
-// When a popout window resumes/restarts a session, notify the main window
-// so its Zustand store updates the status dot
+// A run started in a popout may have no terminal listener in the main window.
+// Use the persisted run so a delayed notification cannot undo a newer restart.
 ipcMain.on('popout:sessionUpdated', (_e, sessionId: string, status: string, pid: number | null) => {
   try {
     if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('popout:sessionUpdated', sessionId, status, pid)
+      const session = dbService?.getSession(sessionId)
+      mainWindow.webContents.send('popout:sessionUpdated', sessionId,
+        session ? session.status : status, session ? session.pid : pid, session)
     }
   } catch { /* main window already destroyed */ }
 })

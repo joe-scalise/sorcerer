@@ -20,21 +20,22 @@ export function resolveNewSessionProjectId(): string | null {
   const { activeSessionId } = useSessionStore.getState()
   const { sidebarSelection } = useUIStore.getState()
 
-  if (sidebarSelection?.type === 'project') {
+  if (sidebarSelection?.type === 'project' && projects.some(project => project.id === sidebarSelection.id)) {
     return sidebarSelection.id
   }
 
   if (sidebarSelection?.type === 'session') {
-    return getProjectIdForSession(sidebarSelection.id)
+    const id = getProjectIdForSession(sidebarSelection.id)
+    if (id && projects.some(project => project.id === id)) return id
   }
 
   if (sidebarSelection?.type === 'project-group') {
-    return projects.find((project) => project.group_id === sidebarSelection.id)?.id || null
+    const project = projects.find((item) => item.group_id === sidebarSelection.id)
+    if (project) return project.id
   }
 
-  if (activeSessionId) {
-    return getProjectIdForSession(activeSessionId)
-  }
+  const activeProject = activeSessionId && getProjectIdForSession(activeSessionId)
+  if (activeProject && projects.some(project => project.id === activeProject)) return activeProject
 
   return projects.length === 1 ? projects[0].id : null
 }

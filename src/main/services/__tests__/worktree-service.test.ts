@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mockedHome = vi.hoisted(() => ({ path: '' }))
 vi.mock('os', () => ({ default: { homedir: () => mockedHome.path } }))
 import { WorktreeService } from '../worktree-service'
-import { deleteSession, landOnMain, type HandlerServices } from '../../ipc/shared-handlers'
+import { deleteSession, landOnMain, syncWorktrees, type HandlerServices } from '../../ipc/shared-handlers'
 
 const tempRoot = path.resolve(process.env.TEMP || process.env.TMP || process.cwd())
 let project: string
@@ -61,6 +61,37 @@ it('shares active status requests and counts untracked lines across chunks witho
 })
 
 describe('worktree data preservation', { timeout: 30_000 }, () => {
+  it('keeps spaces in checkout paths and recovered names while Git uses the previewed branch', async () => {
+    const folder = path.join(mockedHome.path, 'Harbor Works')
+    fs.renameSync(project, folder)
+    const created = await service.create(folder, 'Review auth')
+    expect(created.branch).toBe('Harbor-Works/Review-auth')
+    expect(created.worktreePath).toBe(path.join(service.getWorkspacesRoot(), 'Harbor Works', 'Review auth'))
+    expect((await simpleGit(created.worktreePath).revparse(['--abbrev-ref', 'HEAD'])).trim()).toBe(created.branch)
+
+    const db = {
+      getProject: () => ({ path: folder, name: 'Custom label' }),
+      listSessions: () => [],
+      addSession: vi.fn()
+    }
+    expect(await syncWorktrees({ db } as unknown as HandlerServices, 'a')).toEqual({ created: 1, removed: 0 })
+    expect(db.addSession).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'Review auth', worktree_path: created.worktreePath, branch: created.branch
+    }))
+  })
+
+  it('never attaches a generated name to an existing branch and still supports exact names', async () => {
+    const git = simpleGit(project)
+    await git.raw(['branch', 'repo/Fix-tests'])
+    const before = await git.revparse(['repo/Fix-tests'])
+    await expect(service.create(project, 'Fix tests')).rejects.toThrow('Branch "repo/Fix-tests" already exists')
+    expect(await git.revparse(['repo/Fix-tests'])).toBe(before)
+    expect(fs.existsSync(path.join(service.getWorkspacesRoot(), 'repo', 'Fix tests'))).toBe(false)
+    const exact = await service.create(project, 'Fix-tests')
+    expect(exact.branch).toBe('repo/Fix-tests')
+    expect(await simpleGit(exact.worktreePath).revparse(['HEAD'])).toBe(before)
+  })
+
   it('refuses a colliding workspace name without deleting uncommitted files', async () => {
     const { worktreePath } = await service.create(project, 'existing')
     fs.writeFileSync(path.join(worktreePath, 'unsaved.txt'), 'only copy')

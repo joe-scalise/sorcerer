@@ -7,6 +7,15 @@ const crypto = require('node:crypto')
 const YAML = require('yaml')
 const { validateRelease } = require('./validate-release.cjs')
 const { prepareReleaseAssets } = require('./prepare-release-assets.cjs')
+const { captureSmoke } = require('./capture-smoke.cjs')
+
+test('waits for a painted smoke window and rejects a persistently blank capture', async () => {
+  const blank = { isEmpty: () => false, toBitmap: () => Buffer.alloc(4096, 16) }
+  const painted = { ...blank, toBitmap: () => Buffer.alloc(4096, 16).fill(240, 512, 1536) }
+  const frames = [{ isEmpty: () => true }, blank, painted]
+  assert.equal(await captureSmoke({ capturePage: () => frames.shift() }, 3), painted)
+  await assert.rejects(captureSmoke({ capturePage: () => blank }, 1), /remained blank/)
+})
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sorcerer-release-'))

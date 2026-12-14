@@ -7,7 +7,7 @@ import { useUIStore } from '../../stores/useUIStore'
 import { useToastStore } from '../../stores/useToastStore'
 import { useInboxStore } from '../../stores/useInboxStore'
 import {
-  TerminalIcon, GitBranchIcon, SettingsIcon, UserIcon, WifiIcon, CopyIcon, RefreshIcon, EyeIcon, EyeOffIcon, PaletteIcon, SmartphoneIcon, BotIcon, KeyboardIcon, TrashIcon
+  TerminalIcon, GitBranchIcon, SettingsIcon, ExternalLinkIcon, UserIcon, WifiIcon, CopyIcon, RefreshIcon, EyeIcon, EyeOffIcon, PaletteIcon, SmartphoneIcon, BotIcon, KeyboardIcon, TrashIcon
 } from '../icons'
 import { THEMES, getThemeById, applyTheme } from '../../themes'
 import { gravatarUrl } from '../SidebarFooter'
@@ -34,7 +34,7 @@ const TABS: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
 ]
 
 const SHORTCUTS = [
-  { keys: 'Ctrl + K', action: 'Search' },
+  { keys: 'Ctrl + K', action: 'Switch sessions (type, then use arrows and Enter)' },
   { keys: 'Ctrl + N', action: 'New session' },
   { keys: 'Ctrl + B', action: 'Cycle sidebar (expand / collapse / hide)' },
   { keys: 'Ctrl + P', action: 'Add project' },
@@ -971,20 +971,13 @@ function StandaloneAgentsSetting() {
   </>
 }
 
-function GeneralTab() {
-  const inboxEnabled = useInboxStore((state) => state.enabled)
-  const setInboxEnabled = useInboxStore((state) => state.setEnabled)
+function DesktopUpdates() {
   const [checkUpdates, setCheckUpdates] = useSetting('checkForUpdates', 'true')
   const [autoDownload, setAutoDownload] = useSetting('autoDownloadUpdates', 'true')
-  const { showFeedbackIcon, setShowFeedbackIcon, resetSidebarLayout } = useUIStore()
 
   return (
     <>
       <SectionTitle>Updates</SectionTitle>
-      <SettingRow label="Version" description="Sorcerer">
-        <span className="settings-version">{__APP_VERSION__}</span>
-      </SettingRow>
-      {isElectron ? <>
       <SettingRow label="Check for updates" description="Check at startup and every two hours">
         <Toggle checked={checkUpdates !== 'false'} onChange={(v) => setCheckUpdates(v ? 'true' : 'false')} label="Check for updates" />
       </SettingRow>
@@ -995,20 +988,34 @@ function GeneralTab() {
         <UpdateSummary />
         <div className="update-actions"><UpdateActions /></div>
       </div>
-      </> : <p className="update-caption">Manage desktop updates from Sorcerer on your computer.</p>}
+    </>
+  )
+}
+
+function GeneralTab() {
+  const inboxEnabled = useInboxStore((state) => state.enabled)
+  const setInboxEnabled = useInboxStore((state) => state.setEnabled)
+  const resetSidebarLayout = useUIStore(s => s.resetSidebarLayout)
+
+  return (
+    <>
+      <SectionTitle>About Sorcerer</SectionTitle>
+      <SettingRow label="Version">
+        <span className="settings-version">{__APP_VERSION__}</span>
+      </SettingRow>
+      <SettingRow label="Feedback" description="Report a bug or suggest a feature in a public GitHub issue.">
+        <a className="settings-action-btn settings-feedback-link" href="https://github.com/joe-scalise/sorcerer/issues/new"
+          target="_blank" rel="noopener noreferrer">
+          Give feedback <ExternalLinkIcon aria-hidden="true" />
+        </a>
+      </SettingRow>
+      {isElectron ? <DesktopUpdates /> : <p className="update-caption">Manage updates and desktop preferences on the computer running Sorcerer.</p>}
 
       {isElectron && <StandaloneAgentsSetting />}
 
       <SectionTitle>Interface</SectionTitle>
       <SettingRow label="Show inbox" description="Show the inbox panel on the right side of the workspace">
         <Toggle checked={inboxEnabled} onChange={setInboxEnabled} label="Show inbox" />
-      </SettingRow>
-      <SettingRow label="Show feedback button" description="Display the Give feedback shortcut in the sidebar footer">
-        <Toggle
-          checked={showFeedbackIcon}
-          onChange={setShowFeedbackIcon}
-          label="Show feedback button"
-        />
       </SettingRow>
 
       <SectionTitle>Data</SectionTitle>
@@ -1023,7 +1030,7 @@ function GeneralTab() {
           Reset
         </button>
       </SettingRow>
-      <SettingRow label="Reset dismissed workspaces" description={getFeatures().standaloneAgents ? 'Re-show orphaned workspace and agent banners you previously dismissed' : 'Re-show orphaned workspace banners you previously dismissed'}>
+      {isElectron && <SettingRow label="Reset dismissed workspaces" description={getFeatures().standaloneAgents ? 'Re-show orphaned workspace and agent banners you previously dismissed' : 'Re-show orphaned workspace banners you previously dismissed'}>
         <button
           className="settings-action-btn"
           type="button"
@@ -1036,7 +1043,7 @@ function GeneralTab() {
         >
           Reset
         </button>
-      </SettingRow>
+      </SettingRow>}
       <SettingRow label="Clear local UI state" description="Clear locally stored UI preferences and cached window state">
         <button
           className="settings-action-btn settings-action-btn--danger"
@@ -1116,11 +1123,12 @@ function ProvidersTab() {
   return (
     <>
       <SectionTitle>Defaults</SectionTitle>
+      {!isElectron && <p className="update-caption">Change defaults on the desktop. You can still choose a provider and model for each new session here.</p>}
       <SettingRow label="Default provider" description={getFeatures().standaloneAgents ? 'Pre-selected when creating new sessions and agents' : 'Pre-selected when creating new sessions'}>
         <DialogSelect
           value={defaultProvider?.id || ''}
           onChange={setDefaultProvider}
-          disabled={detectedProviders.length === 0}
+          disabled={!isElectron || detectedProviders.length === 0}
           style={{ width: 180 }}
           options={detectedProviders.map((provider) => ({
             value: provider.id,
@@ -1197,7 +1205,7 @@ function ProvidersTab() {
                             setModelDrafts((current) => ({ ...current, [provider.id]: nextValue }))
                             void saveDefaultModel(provider.id, nextValue)
                           }}
-                          disabled={disabled}
+                          disabled={disabled || !isElectron}
                           style={{ width: 240 }}
                           options={[
                             { value: '', label: 'Automatic' },
@@ -1211,7 +1219,7 @@ function ProvidersTab() {
                             value={currentModel}
                             onChange={(e) => setModelDrafts((current) => ({ ...current, [provider.id]: e.target.value }))}
                             onBlur={() => saveDefaultModel(provider.id)}
-                            disabled={disabled}
+                            disabled={disabled || !isElectron}
                             placeholder="Enter custom model"
                           />
                         )}
@@ -1222,7 +1230,7 @@ function ProvidersTab() {
                         value={currentModel}
                         onChange={(e) => setModelDrafts((current) => ({ ...current, [provider.id]: e.target.value }))}
                         onBlur={() => saveDefaultModel(provider.id)}
-                        disabled={disabled}
+                        disabled={disabled || !isElectron}
                         placeholder="Enter model"
                       />
                     )
@@ -1448,9 +1456,10 @@ export function SettingsDialog() {
 
   if (!open) return null
 
-  const effectiveTab = !isElectron && activeTab === 'remote' ? 'general' : activeTab
+  // Browser clients can refresh providers but cannot write desktop settings.
+  const visibleTabs = isElectron ? TABS : TABS.filter(tab => ['general', 'keybindings', 'providers'].includes(tab.id))
+  const effectiveTab = visibleTabs.some(tab => tab.id === activeTab) ? activeTab : 'general'
   const TabContent = TAB_CONTENT[effectiveTab]
-  const visibleTabs = isElectron ? TABS : TABS.filter((tab) => tab.id !== 'remote')
 
   return (
     <div

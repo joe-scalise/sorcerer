@@ -1,3 +1,4 @@
+import { searchWorkspace } from '../utils/workspaceSearch'
 import { sidebarDialogShortcut } from '../utils/sidebarShortcuts'
 import { useEffect } from 'react'
 import { getFeatures } from '../features'
@@ -79,31 +80,23 @@ function getNavigableIds(): string[] {
   const query = searchQuery.toLowerCase().trim()
   const ids: string[] = []
 
-  // Agents (same order as AgentTree)
-  const filteredAgents = query
-    ? agents.filter((a) => a.name.toLowerCase().includes(query) || a.description.toLowerCase().includes(query))
-    : agents
+  if (query) {
+    return searchWorkspace(query, projects, sessions, agents)
+      .filter(item => item.type !== 'project' && item.status !== 'archived')
+      .map(item => item.id)
+  }
 
-  const ungrouped = filteredAgents.filter((a) => !a.group_id)
+  const ungrouped = agents.filter((a) => !a.group_id)
   ungrouped.forEach((a) => ids.push(a.id))
 
   for (const group of groups) {
     if (!expandedGroups.has(group.id)) continue
     const groupAgents = agents.filter((a) => a.group_id === group.id)
-    const visible = groupAgents.filter((a) => filteredAgents.includes(a))
-    visible.forEach((a) => ids.push(a.id))
+    groupAgents.forEach((a) => ids.push(a.id))
   }
 
   // Projects + sessions (same order as ProjectTree)
-  const filteredProjects = query
-    ? projects.filter((p) => {
-        const ps = sessions.filter((s) => s.project_id === p.id && s.status !== 'deleted')
-        return ps.some((s) => s.name.toLowerCase().includes(query) || s.branch.toLowerCase().includes(query)) ||
-          p.name.toLowerCase().includes(query)
-      })
-    : projects
-
-  for (const project of filteredProjects) {
+  for (const project of projects) {
     const projectSessions = sessions.filter((s) => s.project_id === project.id && s.status !== 'deleted' && s.status !== 'archived' && (getFeatures().standaloneAgents || !s.agentId))
     projectSessions.forEach((s) => ids.push(s.id))
   }
@@ -117,7 +110,7 @@ export function useKeyboardShortcuts() {
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
       // Don't fire shortcuts when a dialog is open
-      if (activeDialog || useUIStore.getState().contextMenu || e.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (e.isComposing || activeDialog || useUIStore.getState().contextMenu || e.defaultPrevented || document.querySelector('[role="dialog"][aria-modal="true"]')) return
 
       if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'i') {
         if (!useInboxStore.getState().enabled) return
@@ -147,17 +140,11 @@ export function useKeyboardShortcuts() {
       }
 
       // Ctrl+K — reveal the sidebar search, or refocus it if already open
-      if (e.ctrlKey && e.key === 'k') {
+      if (e.ctrlKey && !e.shiftKey && !e.altKey && !e.metaKey && e.key === 'k') {
         e.preventDefault()
         useUIStore.getState().openSearch()
         const searchInput = document.querySelector('.search-input') as HTMLInputElement | null
         searchInput?.focus()
-      }
-
-      // Ctrl+N — new session
-      if (e.ctrlKey && e.key === 'n') {
-        e.preventDefault()
-        openDialog('new-session')
       }
 
       // Ctrl+B — cycle sidebar (expanded → collapsed → hidden → expanded)
@@ -169,7 +156,7 @@ export function useKeyboardShortcuts() {
       const dialog = sidebarDialogShortcut(e)
       if (dialog) {
         e.preventDefault()
-        openDialog(dialog)
+        openDialog(dialog === 'new-session' && !useProjectStore.getState().projects.length ? 'add-project' : dialog)
       }
 
       // Ctrl+Shift+N — toggle Quick Notes overlay
@@ -231,7 +218,6 @@ export function useKeyboardShortcuts() {
             searchInput?.focus()
           } else {
             closeSearch()
-            document.querySelector<HTMLButtonElement>('.sidebar-search-toggle')?.focus()
             focusActiveTerminal()
           }
         } else {
@@ -251,7 +237,19 @@ export function useKeyboardShortcuts() {
       }
     }
 
+    // Handle workspace shortcuts before xterm converts them into terminal input.
+    // This listener lives only in windows that can actually open the dialogs.
+    const captureShortcut = (event: KeyboardEvent) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.xterm')) return
+      if (!(event.key === 'k' && event.ctrlKey) && !sidebarDialogShortcut(event)) return
+      handler(event)
+      if (event.defaultPrevented) event.stopPropagation()
+    }
+    window.addEventListener('keydown', captureShortcut, true)
     window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
+    return () => {
+      window.removeEventListener('keydown', captureShortcut, true)
+      window.removeEventListener('keydown', handler)
+    }
   }, [openDialog, activeDialog])
 }

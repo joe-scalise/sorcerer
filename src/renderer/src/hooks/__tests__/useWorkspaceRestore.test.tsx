@@ -30,6 +30,7 @@ beforeEach(() => {
   useUIStore.setState({
     splitRoot: { type: 'leaf', id: 'first', sessionId: 'one' },
     focusedPanelId: 'first',
+    maximizedPanelId: null,
     poppedOutSessionIds: new Set(['one', 'two'])
   })
   api.session.list.mockResolvedValue([{ id: 'one', name: 'First' }, { id: 'two', name: 'Second' }])
@@ -54,6 +55,20 @@ it('keeps the main workspace available during popout restore and opens each save
   await act(async () => vi.advanceTimersByTimeAsync(1200))
   expect(api.popout.open).toHaveBeenCalledTimes(2)
   expect(api.popout.open).toHaveBeenLastCalledWith('terminal', 'two', 'Renamed')
+})
+
+it('keeps a destination for a new session when the previously focused pane vanished', async () => {
+  useUIStore.setState({
+    splitRoot: { type: 'split', id: 'pair', direction: 'horizontal', ratio: 0.5, children: [
+      { type: 'leaf', id: 'lost', sessionId: 'missing' },
+      { type: 'leaf', id: 'remaining', sessionId: 'one' }
+    ] },
+    focusedPanelId: 'lost', maximizedPanelId: 'lost', poppedOutSessionIds: new Set()
+  })
+  await act(async () => root.render(<Workspace />))
+  expect(useUIStore.getState()).toMatchObject({ focusedPanelId: 'remaining', maximizedPanelId: null })
+  useSessionStore.getState().setActiveSession('two')
+  expect(useUIStore.getState().splitRoot).toMatchObject({ id: 'remaining', sessionId: 'two' })
 })
 
 it('preserves saved panels after an inventory failure and restores them on retry', async () => {

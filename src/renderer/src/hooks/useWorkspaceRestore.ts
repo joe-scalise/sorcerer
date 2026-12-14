@@ -4,7 +4,7 @@ import { getFeatures } from '../features'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useToastStore } from '../stores/useToastStore'
-import { useUIStore, findLeaf, getAllSessionIds } from '../stores/useUIStore'
+import { useUIStore, findLeaf, getAllSessionIds, getFirstLeaf } from '../stores/useUIStore'
 import { restoreSplitLayout } from '../utils/restoreSplitLayout'
 
 function delay(ms: number): Promise<void> {
@@ -44,8 +44,10 @@ export function useWorkspaceRestore() {
 
       const ui = useUIStore.getState()
       const splitRoot = ui.splitRoot ? restoreSplitLayout(ui.splitRoot, (id) => targets.has(id)) : null
-      const focused = splitRoot && ui.focusedPanelId ? findLeaf(splitRoot, ui.focusedPanelId) : null
+      const savedFocus = splitRoot && ui.focusedPanelId ? findLeaf(splitRoot, ui.focusedPanelId) : null
       const maximized = splitRoot && ui.maximizedPanelId ? findLeaf(splitRoot, ui.maximizedPanelId) : null
+      // A removed session can take its pane with it. New sessions still need a visible destination.
+      const focused = maximized ?? savedFocus ?? (splitRoot && getFirstLeaf(splitRoot))
       const popouts = Array.from(ui.poppedOutSessionIds).filter((id) => !id.startsWith('quicknotes:') && targets.has(id))
       useUIStore.setState({
         splitRoot,

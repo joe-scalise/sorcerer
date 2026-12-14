@@ -96,6 +96,44 @@ it('imports external conversations with validated identities and does not offer 
   expect(pty.spawn.mock.calls.at(-1)[2].args).toContain(`--resume=${id}`)
 })
 
+it.each([true, false])('keeps valid imports if a later folder becomes a file (registered=%s)', async registered => {
+  const valid = 'd1e093fd-23a3-414b-b9e8-200642414e10'
+  const stale = 'd1e093fd-23a3-414b-b9e8-200642414e11'
+  const other = path.join(home.path, 'other')
+  fs.mkdirSync(other)
+  save(valid)
+  save(stale, other)
+  // Import the valid conversation first, then replace the next folder after discovery.
+  fs.writeFileSync(path.join(home.path, '.copilot/session-state', stale, 'workspace.yaml'), 'updated_at: 1\n')
+  if (registered) db.listProjects = () => [db.getProject('project'), { id: 'other', name: 'Other', path: other }]
+  db.addProject = vi.fn()
+  const addSession = db.addSession
+  db.addSession = (session: any) => {
+    const result = addSession(session)
+    if (session.provider_session_id === valid) {
+      fs.rmdirSync(other)
+      fs.writeFileSync(other, 'file')
+    }
+    return result
+  }
+  const candidates = await scanImportableSessions(services)
+  expect(candidates).toHaveLength(2)
+  const imported = await importExternalSessions(services, candidates.map(item => item.id))
+  expect(imported).toMatchObject([{ provider_session_id: valid, project_id: 'project' }])
+  expect(sessions).toEqual(imported)
+  expect(db.addProject).not.toHaveBeenCalled()
+  expect(await scanImportableSessions(services)).toEqual([])
+})
+
+it('propagates project persistence failures during import', async () => {
+  const id = 'd1e093fd-23a3-414b-b9e8-200642414e10'
+  save(id)
+  db.listProjects = () => []
+  db.addProject = () => { throw new Error('Disk full') }
+  await expect(importExternalSessions(services, [`copilot:${id}`])).rejects.toThrow('Disk full')
+  expect(sessions).toEqual([])
+})
+
 it('isolates experimental Agent histories and resumes missions with their own conversation', async () => {
   await startAgent(services, agent.id)
   const id = agent.provider_session_id
@@ -170,6 +208,22 @@ it('keeps the previous conversation when a replacement terminal cannot spawn', a
   save(previousId)
   await resumeSession(services, session.id)
   expect(pty.spawn.mock.calls.at(-1)[2].args).toContain(`--resume=${previousId}`)
+})
+
+it('returns the connected PID and keeps a pinned conversation after an asynchronous launch failure', async () => {
+  let pid: number | undefined
+  pty.getPid = () => pid
+  pty.spawn.mockImplementationOnce(async () => {
+    await Promise.resolve()
+    pid = 543
+  })
+  const session = await createSession(services, 'project', 'Work', true, false, false, 'copilot')
+  expect(session.pid).toBe(543)
+  expect(db.getSession(session.id).pid).toBe(543)
+  const prior = session.provider_session_id
+  pty.spawn.mockRejectedValueOnce(new Error('The terminal failed to start (exit 2).'))
+  await expect(restartSession(services, session.id)).rejects.toThrow('failed to start')
+  expect(db.getSession(session.id).provider_session_id).toBe(prior)
 })
 
 it('stops a new terminal when its running state cannot be saved', async () => {

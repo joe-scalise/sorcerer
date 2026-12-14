@@ -11,17 +11,22 @@ function setup() {
   const send = vi.fn()
   const window = { isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow
   const service = new PTYService(window)
-  const spawn = (id: string) => {
+  const spawn = (id: string, pid = 42) => {
     let exitCallback!: (event: { exitCode: number }) => void
     const process = {
-      pid: 42,
+      pid,
       kill: vi.fn(), write: vi.fn(), resize: vi.fn(),
       onData: vi.fn(),
       onExit: vi.fn((callback) => { exitCallback = callback })
     }
     mocked.spawn.mockReturnValueOnce(process)
-    service.spawn(id, '.', { command: 'fake-shell' })
-    return { ...process, exit: (exitCode = 0) => exitCallback({ exitCode }) }
+    const started = service.spawn(id, '.', { command: 'fake-shell' })
+    return {
+      ...process, started,
+      connect: (value: number) => { process.pid = value },
+      output: (data: string) => process.onData.mock.calls[0][0](data),
+      exit: (exitCode = 0) => exitCallback({ exitCode })
+    }
   }
   return { service, spawn, send }
 }
@@ -29,6 +34,87 @@ function setup() {
 afterEach(() => {
   vi.useRealTimers()
   vi.restoreAllMocks()
+})
+
+describe('Deferred Windows terminal connections', () => {
+  it('reserves a silent launch and resolves only when a positive PID appears', async () => {
+    vi.useFakeTimers()
+    const { service, spawn } = setup()
+    const shell = spawn('silent', 0)
+    const saved = vi.fn()
+    const launch = shell.started.then(() => saved(service.getPid('silent')))
+    expect(service.isRunning('silent')).toBe(true)
+    expect(service.getPid('silent')).toBeUndefined()
+    expect(() => service.spawn('silent', '.')).toThrow('still running')
+    await vi.advanceTimersByTimeAsync(30)
+    expect(saved).not.toHaveBeenCalled()
+    shell.connect(128)
+    await vi.advanceTimersByTimeAsync(10)
+    await launch
+    expect(saved).toHaveBeenCalledWith(128)
+    expect(vi.getTimerCount()).toBe(0)
+    shell.exit()
+  })
+
+  it('lets launch state commit before immediate identity output and a rapid exit', async () => {
+    vi.useFakeTimers()
+    const { service, spawn } = setup()
+    const events: string[] = []
+    service.onOutput((_, data) => events.push(data))
+    service.onExit((id, code) => { events.push(`${service.scrollback.getScrollback(id)} exited ${code}`) })
+    const shell = spawn('fresh', 0)
+    const launch = shell.started.then(() => events.push('saved ' + service.getPid('fresh')))
+    shell.connect(456)
+    shell.output('thread ')
+    shell.output('new-id')
+    await shell.exit()
+    await launch
+    expect(events).toEqual(['saved 456', 'thread ', 'new-id', 'thread new-id exited 0'])
+    expect(service.isRunning('fresh')).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('surfaces failure before a PID exists and still notifies exit listeners', async () => {
+    vi.useFakeTimers()
+    const { service, spawn } = setup()
+    const onExit = vi.fn()
+    service.onExit(onExit)
+    const shell = spawn('failed', 0)
+    const launch = expect(shell.started).rejects.toThrow('failed to start (exit 2)')
+    await shell.exit(2)
+    await launch
+    expect(onExit).toHaveBeenCalledWith('failed', 2, false, false)
+    expect(service.isRunning('failed')).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('cannot publish a late PID after a concurrent stop', async () => {
+    vi.useFakeTimers()
+    const { service, spawn } = setup()
+    const shell = spawn('stopped', 0)
+    const launch = expect(shell.started).rejects.toThrow('stopped during launch')
+    const stopping = service.killSessionAndWait('stopped')
+    shell.connect(789)
+    await vi.advanceTimersByTimeAsync(10)
+    await launch
+    expect(service.getPid('stopped')).toBeUndefined()
+    await shell.exit()
+    await stopping
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('bounds the PID wait without letting a timed-out shell be replaced before exit', async () => {
+    vi.useFakeTimers()
+    const { service, spawn } = setup()
+    const shell = spawn('timeout', 0)
+    const launch = expect(shell.started).rejects.toThrow('did not connect')
+    await vi.advanceTimersByTimeAsync(6000)
+    await launch
+    expect(shell.kill).toHaveBeenCalledOnce()
+    expect(() => service.spawn('timeout', '.')).toThrow('still running')
+    await shell.exit()
+    expect(vi.getTimerCount()).toBe(0)
+  })
 })
 
 describe('PTY shutdown before updates', () => {
@@ -99,7 +185,7 @@ describe('PTY shutdown before updates', () => {
     process.exit()
     await waiting
     expect(process.kill).toHaveBeenCalledOnce()
-    expect(didExit).toHaveBeenCalledWith('already-killed', 0, true)
+    expect(didExit).toHaveBeenCalledWith('already-killed', 0, true, true)
   })
 
   it('waits for a stopped terminal to save its identity before reusing its id', async () => {
@@ -170,7 +256,7 @@ describe('PTY shutdown before updates', () => {
     const waiting = service.killAllAndWaitStrict(100)
     process.exit()
     await expect(waiting).rejects.toThrow('persistence failed')
-    expect(later).toHaveBeenCalledWith('session', 0, true)
+    expect(later).toHaveBeenCalledWith('session', 0, true, true)
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -201,7 +287,7 @@ describe('PTY shutdown before updates', () => {
     const didExit = vi.fn()
     service.onExit(didExit)
     broken.exit()
-    expect(didExit).toHaveBeenCalledWith('broken', 0, false)
+    expect(didExit).toHaveBeenCalledWith('broken', 0, false, true)
   })
 
   it('handles a synchronous exit fired from kill without missing the event', async () => {

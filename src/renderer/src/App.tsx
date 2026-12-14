@@ -18,7 +18,6 @@ import { QuickNotesOverlay } from './components/QuickNotesOverlay'
 import { EditMissionDialog } from './components/dialogs/EditMissionDialog'
 import { BriefingPanel } from './components/BriefingPanel'
 import { MoveToGroupDialog } from './components/dialogs/MoveToGroupDialog'
-import { FeedbackDialog } from './components/dialogs/FeedbackDialog'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useProjectStore } from './stores/useProjectStore'
 import { useSessionStore } from './stores/useSessionStore'
@@ -146,9 +145,14 @@ export function App() {
       }
     })
 
-    // Subscribe to session updates from pop-out windows (status dot sync)
-    const unsubPopout = getApi().popout.onSessionUpdated((sessionId: string, status: string, pid: number | null) => {
-      useSessionStore.getState().updateSessionInStore(sessionId, { status: status as any, pid })
+    // Include the exit code, recovery state and new run identity in Workspace.
+    const unsubPopout = getApi().popout.onSessionUpdated((sessionId, status, pid, session) => {
+      if (session) useSessionStore.getState().updateSessionInStore(sessionId, session)
+      else if (status === 'idle' || status === 'active') {
+        // Standalone agents can also own temporary, in-memory terminals.
+        useSessionStore.getState().updateSessionInStore(sessionId, { status, pid })
+        useAgentStore.getState().updateAgentInStore(sessionId, { status, pid })
+      }
     })
 
     // Listen for auto-restarted agents — update store so TerminalView re-attaches
@@ -332,7 +336,6 @@ export function App() {
       <QuickNotesOverlay />
       {getFeatures().standaloneAgents && activeDialog === 'edit-agent-mission' && <EditMissionDialog />}
       <MoveToGroupDialog />
-      <FeedbackDialog />
       <BriefingPanel open={briefingOpen} onClose={closeBriefing} />
     </div>
   )

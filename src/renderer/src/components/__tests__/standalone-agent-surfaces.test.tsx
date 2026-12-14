@@ -15,8 +15,8 @@ const mocks = vi.hoisted(() => ({
   addToast: vi.fn()
 }))
 vi.mock('../../features', () => ({ getFeatures: () => mocks.features }))
-vi.mock('../../stores/useUIStore', () => ({ useUIStore: () => ({ openDialog: mocks.openDialog, openSearch: mocks.openSearch }) }))
-vi.mock('../../stores/useProjectStore', () => ({ useProjectStore: (select: any) => select({ loadProjects: mocks.load }) }))
+vi.mock('../../stores/useUIStore', () => ({ useUIStore: () => ({ openDialog: mocks.openDialog, openSearch: mocks.openSearch, searchQuery: '' }) }))
+vi.mock('../../stores/useProjectStore', () => ({ useProjectStore: (select: any) => select({ projects: [{ id: 'project' }], loadProjects: mocks.load }) }))
 vi.mock('../../stores/useSessionStore', () => ({ useSessionStore: (select: any) => select({ loadSessions: mocks.load }) }))
 vi.mock('../../stores/useAgentStore', () => ({ useAgentStore: (select: any) => select({ loadAgents: mocks.load }) }))
 vi.mock('../../stores/useToastStore', () => ({ useToastStore: (select: any) => select({ addToast: mocks.addToast }) }))
@@ -45,11 +45,15 @@ describe('standalone Agent entry points', () => {
     expect(host.querySelector('[title="New Agent"]')).toBeNull()
     await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="New session"]')!.click())
     expect(mocks.openDialog).toHaveBeenLastCalledWith('new-session')
-    const project = host.querySelector<HTMLButtonElement>('[aria-label="New project"]')!
-    expect(project.querySelector('span')?.textContent).toBe(collapsed ? undefined : 'New project')
-    await act(async () => project.click())
-    expect(mocks.openDialog).toHaveBeenLastCalledWith('add-project')
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Search"]')!.click())
+    const project = host.querySelector<HTMLButtonElement>('[aria-label="Add project"]')
+    if (collapsed) {
+      await act(async () => project!.click())
+      expect(mocks.openDialog).toHaveBeenLastCalledWith('add-project')
+    } else {
+      // The expanded sidebar has a single Add project in the Projects header.
+      expect(project).toBeNull()
+    }
+    await act(async () => host.querySelector<HTMLButtonElement>('.sidebar-search-toggle')!.click())
     expect(mocks.openSearch).toHaveBeenCalledOnce()
 
     mocks.features.standaloneAgents = true

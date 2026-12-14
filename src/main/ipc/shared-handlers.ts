@@ -1,5 +1,8 @@
+import { MAX_RESUME_HEALTH_BATCH, type SessionResumeHealth } from '../../shared/resume-health'
 import { getFeatureFlags, requireStandaloneAgents } from '../services/features'
 import { v4 as uuidv4 } from 'uuid'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
 import path from 'path'
 import fs from 'fs'
 import os from 'os'
@@ -11,7 +14,6 @@ import { PTYService } from '../services/pty-service'
 import { DatabaseService } from '../services/database-service'
 import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
-import { getTerminalOutputTail } from '../services/terminal-output-utils'
 import { getProviderRunner, getProviderRunners } from '../services/provider-runners'
 import { getDefaultProviderId, listProviders as listProviderRegistry, refreshProviders as refreshProviderRegistry, resolveLaunchModel } from '../services/provider-registry'
 import { isSafeAutomaticallyAdvertisedIpv4 } from '../server/remote-network'
@@ -425,35 +427,66 @@ function isHeuristicCodexThreadSource(source: string | null | undefined): boolea
   return source === 'cwd-recovery' || source === 'resume-discovery'
 }
 
+function directoryKey(session: any): string {
+  return JSON.stringify([String(session.provider || 'claude'), normalizeComparablePath(session.worktree_path)])
+}
+
+function indexSessionDirectories(db: DatabaseService) {
+  const occupants = new Map<string, Set<string>>()
+  for (const candidate of db.listSessions()) {
+    if (!candidate?.worktree_path || candidate.type === 'quick-terminal' ||
+        candidate.status === 'deleted' || candidate.status === 'archived') continue
+    const key = directoryKey(candidate)
+    const ids = occupants.get(key) ?? new Set<string>()
+    ids.add(candidate.id)
+    occupants.set(key, ids)
+  }
+  return occupants
+}
+
+function canRecoverInDirectory(occupants: Map<string, Set<string>>, session: any): boolean {
+  if (!session?.worktree_path) return false
+  const ids = occupants.get(directoryKey(session))
+  return !ids || (ids.size === 1 && ids.has(session.id))
+}
+
 export function canRecoverSessionByCwd(db: DatabaseService, session: any): boolean {
-  const cwd = session?.worktree_path as string | undefined
-  if (!cwd) return false
-  const provider = String(session?.provider || 'claude')
+  if (!session?.worktree_path) return false
+  return canRecoverInDirectory(indexSessionDirectories(db), session)
+}
 
-  const normalizedCwd = normalizeComparablePath(cwd)
-  const otherSessionsUsingCwd = db.listSessions().filter((candidate: any) => {
-    if (!candidate || candidate.id === session.id) return false
-    if (candidate.status === 'deleted' || candidate.status === 'archived') return false
-    if (candidate.type === 'quick-terminal') return false
-    const candidateProvider = String(candidate.provider || 'claude')
-    if (candidateProvider !== provider) return false
-    const candidateCwd = candidate.worktree_path as string | undefined
-    if (!candidateCwd) return false
-    return normalizeComparablePath(candidateCwd) === normalizedCwd
-  })
+// Sidebar checks share a snapshot only within this request. Resume itself
+// always rechecks the current session and its siblings before launching.
+export async function getSessionResumeHealthBatch(
+  services: Pick<HandlerServices, 'db' | 'pty'>,
+  ids: unknown
+): Promise<Array<SessionResumeHealth | null>> {
+  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_RESUME_HEALTH_BATCH ||
+      Array.from(ids).some(id => typeof id !== 'string' || !id.trim() || id.length > 256) ||
+      new Set(ids).size !== ids.length) {
+    throw new Error('Invalid resume health batch')
+  }
 
-  return otherSessionsUsingCwd.length === 0
+  let occupants: ReturnType<typeof indexSessionDirectories> | undefined
+  const canRecover = (session: any) =>
+    canRecoverInDirectory(occupants ??= indexSessionDirectories(services.db), session)
+  const results: Array<SessionResumeHealth | null> = []
+  // Bound concurrent provider reads and let Electron handle input between
+  // groups, including when the individual checks complete synchronously.
+  for (let i = 0; i < ids.length; i += 4) {
+    if (i) await new Promise<void>(resolve => setImmediate(resolve))
+    results.push(...await Promise.all(ids.slice(i, i + 4).map(id =>
+      getSessionResumeHealth(services, id, canRecover).catch(() => null)
+    )))
+  }
+  return results
 }
 
 export async function getSessionResumeHealth(
   { db, pty }: Pick<HandlerServices, 'db' | 'pty'>,
-  sessionId: string
-): Promise<{
-  canResume: boolean
-  level: 'ok' | 'warning'
-  reason: string | null
-  guidance: string[]
-}> {
+  sessionId: string,
+  canRecover = (session: any) => canRecoverSessionByCwd(db, session)
+): Promise<SessionResumeHealth> {
   const session = db.getSession(sessionId)
   if (!session) {
     return {
@@ -495,7 +528,7 @@ export async function getSessionResumeHealth(
     if (claudeSessionId && claudeSessionExists(cwd, claudeSessionId)) {
       return { canResume: true, level: 'ok', reason: null, guidance: [] }
     }
-    if (!canRecoverSessionByCwd(db, session)) {
+    if (!canRecover(session)) {
       return {
         canResume: false,
         level: 'warning',
@@ -627,22 +660,6 @@ export function getSessionDiagnostics(
     lastExitCode: (session.last_exit_code as number | null | undefined) ?? null,
     lastExitedAt: (session.last_exited_at as number | null | undefined) ?? null
   }
-}
-
-export function persistSessionExitSummary(
-  db: DatabaseService,
-  sessionId: string,
-  output: string,
-  exitCode: number
-): void {
-  const session = db.getSession(sessionId)
-  if (!session) return
-
-  db.updateSession(sessionId, {
-    last_output_tail: getTerminalOutputTail(output, session.type === 'quick-terminal' ? 1200 : 4000) || null,
-    last_exit_code: exitCode,
-    last_exited_at: Math.floor(Date.now() / 1000)
-  })
 }
 
 export function markSessionResumeState(
@@ -1086,6 +1103,13 @@ export async function scanImportableSessions(
 ): Promise<ExternalSessionImportCandidate[]> {
   const projects = db.listProjects()
   const targetProject = projectId ? db.getProject(projectId) : null
+  const targetPath = targetProject ? projectPathKey(targetProject.path) : null
+  const transcriptProjects = targetProject ? [targetProject] : projects
+  const projectsByPath = new Map<string, { id: string; path: string; name: string }>()
+  for (const project of transcriptProjects) {
+    const key = projectPathKey(project.path)
+    if (!projectsByPath.has(key)) projectsByPath.set(key, project)
+  }
   const existingSessions = db.listSessions().filter((session: any) => session.status !== 'deleted')
   const existingClaudeIds = new Set(
     existingSessions
@@ -1100,14 +1124,25 @@ export async function scanImportableSessions(
 
   const candidates: ExternalSessionImportCandidate[] = []
   const seenCandidateIds = new Set<string>()
+  // Provider histories can contain many conversations in the same folder.
+  // Cache only for this scan. The folder may change before the user imports.
+  const directories = new Map<string, boolean>()
+  const importDirectoryKey = async (cwd: string) => {
+    if (!cwd?.trim()) return null
+    const key = projectPathKey(cwd)
+    if (targetPath && targetPath !== key) return null
+    if (!directories.has(key)) directories.set(key, (await statProjectPath(cwd))?.isDirectory() ?? false)
+    return directories.get(key) ? key : null
+  }
 
   for (const runner of getProviderRunners()) {
     if (!runner.sessionBackend) continue
     const linked = new Set(existingSessions.filter((session: any) => session.provider === runner.id).map((session: any) => session.provider_session_id))
     for (const entry of runner.sessionBackend.discover()) {
-      if (linked.has(entry.id) || !fs.existsSync(entry.cwd)) continue
-      if (targetProject && normalizeComparablePath(targetProject.path as string) !== normalizeComparablePath(entry.cwd)) continue
-      const project = projects.find((item: any) => normalizeComparablePath(item.path) === normalizeComparablePath(entry.cwd))
+      if (linked.has(entry.id)) continue
+      const key = await importDirectoryKey(entry.cwd)
+      if (!key) continue
+      const project = projectsByPath.get(key)
       candidates.push({
         id: `${runner.id}:${entry.id}`, provider: runner.id, providerSessionId: entry.id,
         title: entry.title, cwd: entry.cwd, createdAt: entry.createdAt, updatedAt: entry.updatedAt,
@@ -1120,7 +1155,7 @@ export async function scanImportableSessions(
 
   const claudeTranscriptSessionsByCwd = new Map<string, ReturnType<typeof readClaudeTranscriptSessions>>()
   const getClaudeTranscriptSessions = (cwd: string) => {
-    const normalizedCwd = normalizeComparablePath(cwd)
+    const normalizedCwd = projectPathKey(cwd)
     const existing = claudeTranscriptSessionsByCwd.get(normalizedCwd)
     if (existing) return existing
     const sessions = readClaudeTranscriptSessions(cwd)
@@ -1130,11 +1165,10 @@ export async function scanImportableSessions(
 
   for (const runtimeSession of readClaudeRuntimeSessions()) {
     const cwd = String(runtimeSession.cwd)
-    if (!fs.existsSync(cwd)) continue
     if (existingClaudeIds.has(runtimeSession.sessionId)) continue
-    if (targetProject && normalizeComparablePath(targetProject.path as string) !== normalizeComparablePath(cwd)) continue
-
-    const project = projects.find((entry: any) => normalizeComparablePath(entry.path as string) === normalizeComparablePath(cwd))
+    const key = await importDirectoryKey(cwd)
+    if (!key) continue
+    const project = projectsByPath.get(key)
     const branch = await detectBranchForPath(cwd)
     const transcriptTitle =
       getClaudeTranscriptSessions(cwd).find((entry) => entry.sessionId === runtimeSession.sessionId)?.title || ''
@@ -1158,10 +1192,9 @@ export async function scanImportableSessions(
     seenCandidateIds.add(candidateId)
   }
 
-  const transcriptProjects = targetProject ? [targetProject] : projects
   for (const project of transcriptProjects) {
     const cwd = project.path as string
-    if (!cwd || !fs.existsSync(cwd)) continue
+    if (!await importDirectoryKey(cwd)) continue
 
     const branch = await detectBranchForPath(cwd)
     for (const transcriptSession of getClaudeTranscriptSessions(cwd)) {
@@ -1203,11 +1236,10 @@ export async function scanImportableSessions(
         }
         if (!row.id || !row.cwd) continue
         const cwd = String(row.cwd).replace(/^\\\\\?\\/, '')
-        if (!fs.existsSync(cwd)) continue
         if (existingProviderIds.has(String(row.id))) continue
-        if (targetProject && normalizeComparablePath(targetProject.path as string) !== normalizeComparablePath(cwd)) continue
-
-        const project = projects.find((entry: any) => normalizeComparablePath(entry.path as string) === normalizeComparablePath(cwd))
+        const key = await importDirectoryKey(cwd)
+        if (!key) continue
+        const project = projectsByPath.get(key)
         const branch = await detectBranchForPath(cwd)
         candidates.push({
           id: `codex:${row.id}`,
@@ -1251,13 +1283,6 @@ export async function importExternalSessions(
   for (const candidate of selected) {
     const sessionBackend = getProviderRunner(candidate.provider).sessionBackend
     if (sessionBackend && !sessionBackend.validate(candidate.providerSessionId, candidate.cwd)) continue
-    let projectId = candidate.projectId
-    if (!projectId) {
-      const createdProject = addProjectByPath(services, candidate.projectPath, candidate.projectName)
-      projectId = createdProject?.id as string
-    }
-    if (!projectId) continue
-
     let providerSessionId: string | undefined
     let providerSessionValidatedAt: number | null = null
     let providerSessionSource: string | undefined
@@ -1280,6 +1305,21 @@ export async function importExternalSessions(
       resumeStatus = 'ready'
     }
 
+    // Recheck after asynchronous provider validation. Skip only unavailable
+    // folders, keeping the result list accurate even for a partially valid batch.
+    let projectId = candidate.projectId
+    if (projectId) {
+      if (!(await statProjectPath(candidate.cwd))?.isDirectory()) continue
+    } else {
+      try {
+        const project = await addProjectByPath(services, candidate.projectPath, candidate.projectName)
+        projectId = project?.id
+      } catch (error) {
+        if (error instanceof ProjectPathError) continue
+        throw error
+      }
+    }
+    if (!projectId) continue
     const importedSession = db.addSession({
       id: uuidv4(),
       project_id: projectId,
@@ -1392,19 +1432,33 @@ export function listProjects({ db }: HandlerServices): any[] {
   return db.listProjects()
 }
 
-export function addProjectByPath(
+export class ProjectPathError extends Error {}
+
+function projectPathKey(folder: string): string {
+  const resolved = path.resolve(folder)
+  return process.platform === 'win32' ? path.toNamespacedPath(resolved).toLowerCase() : resolved
+}
+
+async function statProjectPath(folder: string) {
+  return folder ? fs.promises.stat(folder).catch(() => null) : null
+}
+
+export async function addProjectByPath(
   { db }: Pick<HandlerServices, 'db'>,
   projectPath: string,
   customName?: string
-): any {
-  const name = customName || path.basename(projectPath)
-  if (!fs.existsSync(projectPath)) {
-    throw new Error('Directory does not exist')
-  }
-  const existing = db.listProjects().find((p: any) => p.path === projectPath)
+): Promise<any> {
+  const folder = typeof projectPath === 'string' && projectPath.trim() ? path.resolve(projectPath) : ''
+  const info = await statProjectPath(folder)
+  if (!info) throw new ProjectPathError('Choose an existing folder you can access.')
+  if (!info.isDirectory()) throw new ProjectPathError('Select a folder to add as a project.')
+
+  // Check after the async validation so concurrent adds see the first insert.
+  const key = projectPathKey(folder)
+  const existing = db.listProjects().find((p) => projectPathKey(p.path) === key)
   if (existing) return existing
-  const id = uuidv4()
-  return db.addProject(id, name, projectPath)
+  const name = (typeof customName === 'string' && customName.trim()) || path.basename(folder) || folder
+  return db.addProject(uuidv4(), name, folder)
 }
 
 export function updateProject(
@@ -1482,6 +1536,36 @@ export async function syncWorktrees(
   }
 
   return { created, removed }
+}
+
+// The dialog and launch must agree about isolation, including repositories
+// with packed refs and linked worktrees whose .git marker is a file.
+async function inspectProjectGit(projectPath: string): Promise<{ hasGit: boolean; hasCommits: boolean }> {
+  try {
+    await fs.promises.lstat(path.join(projectPath, '.git'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    // Avoid treating a missing project directory as an ordinary folder.
+    await fs.promises.access(projectPath)
+    return { hasGit: false, hasCommits: false }
+  }
+
+  try {
+    await promisify(execFile)('git', ['rev-parse', '--verify', '--quiet', 'HEAD'], {
+      cwd: projectPath, windowsHide: true, timeout: 5000
+    })
+    return { hasGit: true, hasCommits: true }
+  } catch (error) {
+    // An unborn HEAD exits 1. Other failures must not silently bypass isolation.
+    if ((error as { code?: number }).code === 1) return { hasGit: true, hasCommits: false }
+    throw new Error('Could not check Git in this project. Verify the repository and Git installation.', { cause: error })
+  }
+}
+
+export async function checkProjectGit({ db }: Pick<HandlerServices, 'db'>, projectId: string) {
+  const project = db.getProject(projectId)
+  if (!project) return { hasGit: false, hasCommits: false }
+  return inspectProjectGit(project.path)
 }
 
 export async function getProjectGitStatus(
@@ -1562,15 +1646,7 @@ export async function createSession(
   let worktreePath: string
   let branch: string
 
-  // Detect whether this project has git with at least one commit
-  const hasGit = fs.existsSync(path.join(project.path as string, '.git'))
-  let hasCommits = false
-  if (hasGit) {
-    try {
-      await simpleGit(project.path as string).revparse(['HEAD'])
-      hasCommits = true
-    } catch { /* empty repo — no commits yet */ }
-  }
+  const { hasGit, hasCommits } = await inspectProjectGit(project.path)
 
   if (!hasGit || !hasCommits || useMainRepo) {
     // Work directly in the project directory — no worktree
@@ -1636,14 +1712,14 @@ export async function createSession(
     args.push('--session-id', claudeSessionId)
   }
 
-  pty.spawn(id, worktreePath, {
+  await pty.spawn(id, worktreePath, {
     command: runner.resolveBinary(),
     args,
     env: runner.getEnv(id)
   })
   const pid = pty.getPid(id)
   console.log(`[session:create] ${resolvedProvider} spawned, pid:`, pid)
-  if (pid) await persistTerminalLaunch(pty, id, () => db.updateSession(id, { pid }))
+  const launched = pid ? await persistTerminalLaunch(pty, id, () => db.updateSession(id, { pid })) : session
 
   // Enable Remote Control if requested (only if provider supports it via /remote-control)
   if (remoteControl && provider === 'claude') {
@@ -1658,25 +1734,25 @@ export async function createSession(
     })
   }
 
-  return session
+  return launched
 }
 
-export function spawnShell(
+export async function spawnShell(
   { db, pty }: HandlerServices,
   sessionId: string,
   cwd: string
-): { pid: number | undefined } {
+): Promise<{ pid: number | undefined }> {
   // Spawn a plain shell session (no worktree needed)
   if (db.getAgent(sessionId)) requireStandaloneAgents(db)
-  pty.spawn(sessionId, cwd)
+  await pty.spawn(sessionId, cwd)
   const pid = pty.getPid(sessionId)
   return { pid }
 }
 
-export function createQuickTerminal(
+export async function createQuickTerminal(
   { db, pty }: HandlerServices,
   sourceSessionId: string
-): any {
+): Promise<any> {
   const source = db.getSession(sourceSessionId)
   if (!source) throw new Error('Source session not found')
 
@@ -1706,13 +1782,9 @@ export function createQuickTerminal(
   })
 
   // Spawn plain shell (no command = default shell)
-  pty.spawn(id, source.worktree_path as string)
+  await pty.spawn(id, source.worktree_path as string)
   const pid = pty.getPid(id)
-  if (pid) {
-    db.updateSession(id, { pid })
-  }
-
-  return session
+  return pid ? persistTerminalLaunch(pty, id, () => db.updateSession(id, { pid })) : session
 }
 
 export function renameSession(
@@ -1891,7 +1963,7 @@ async function restartSessionProcess(
   if (session.type === 'quick-terminal') {
     assertLaunchTarget(db, pty, 'session', sessionId)
     // Quick terminal: spawn plain shell
-    pty.spawn(sessionId, cwd)
+    await pty.spawn(sessionId, cwd)
   } else {
     const provider = (session.provider as string) || 'claude'
     const resolvedModel = await resolveLaunchModel(db, provider, session.model as string)
@@ -1937,7 +2009,7 @@ async function restartSessionProcess(
     if (resolvedModel !== (session.model as string)) {
       updates.model = resolvedModel
     }
-    pty.spawn(sessionId, cwd, {
+    await pty.spawn(sessionId, cwd, {
       command: runner.resolveBinary(),
       args,
       env: runner.getEnv(sessionId)
@@ -1994,7 +2066,7 @@ async function resumeSessionProcess(
     assertLaunchTarget(db, pty, 'session', sessionId)
     // Quick terminal: just restart the shell
     console.log(`[session:resume] ${sessionId}: quick-terminal restart in ${cwd}`)
-    pty.spawn(sessionId, cwd)
+    await pty.spawn(sessionId, cwd)
   } else {
     const provider = (session.provider as string) || 'claude'
     const resolvedModel = await resolveLaunchModel(db, provider, session.model as string)
@@ -2122,7 +2194,7 @@ async function resumeSessionProcess(
       console.log(`[session:resume] ${sessionId}: provider=${provider} mode=history cwd=${cwd}`)
     }
 
-    pty.spawn(sessionId, cwd, {
+    await pty.spawn(sessionId, cwd, {
       command: runner.resolveBinary(),
       args,
       env: runner.getEnv(sessionId)
@@ -2454,7 +2526,7 @@ async function startAgentProcess(
     args.push('--session-id', claudeSessionId)
   }
 
-  pty.spawn(agentId, cwd, {
+  await pty.spawn(agentId, cwd, {
     command: runner.resolveBinary(),
     args,
     env: runner.getEnv(agentId)
@@ -2511,7 +2583,7 @@ async function resumeAgentProcess(
     trackResume(agentId)
   }
 
-  pty.spawn(agentId, cwd, {
+  await pty.spawn(agentId, cwd, {
     command: runner.resolveBinary(),
     args,
     env: runner.getEnv(agentId)
@@ -2572,7 +2644,7 @@ async function restartAgentProcess(
     args.push('--session-id', claudeSessionId)
   }
 
-  pty.spawn(agentId, cwd, {
+  await pty.spawn(agentId, cwd, {
     command: runner.resolveBinary(),
     args,
     env: runner.getEnv(agentId)
@@ -2588,10 +2660,10 @@ async function restartAgentProcess(
   return db.getAgent(agentId)
 }
 
-export function createAgentQuickTerminal(
+export async function createAgentQuickTerminal(
   { db, pty }: HandlerServices,
   agentId: string
-): { id: string; name: string; status: string; type: string; agentId: string; pid: number | null } {
+): Promise<{ id: string; name: string; status: string; type: string; agentId: string; pid: number | null }> {
   requireStandaloneAgents(db)
   const agent = db.getAgent(agentId)
   if (!agent) throw new Error('Agent not found')
@@ -2602,7 +2674,7 @@ export function createAgentQuickTerminal(
   const id = uuidv4()
   const name = `Terminal (${(agent.name as string)})`
 
-  pty.spawn(id, cwd)
+  await pty.spawn(id, cwd)
   const pid = pty.getPid(id)
 
   return { id, name, status: 'active', type: 'quick-terminal', agentId, pid: pid ?? null }

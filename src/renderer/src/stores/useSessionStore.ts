@@ -58,6 +58,9 @@ export const useSessionStore = create<SessionState>()(
       set((state) => ({
         sessions: [session, ...state.sessions]
       }))
+      const ui = useUIStore.getState()
+      if (ui.focusModeSessionId) ui.exitFocusMode()
+      if (ui.maximizedPanelId) ui.setFocusedPanel(ui.maximizedPanelId)
       get().setActiveSession(session.id)
       return { session }
     } catch (err: any) {
@@ -222,6 +225,11 @@ export const useSessionStore = create<SessionState>()(
 
   setActiveSession: (id) => {
     const ui = useUIStore.getState()
+    // The rail, split panes and keyboard can switch projects without a tree click.
+    if ((ui.sidebarSelection?.type !== 'session' || ui.sidebarSelection.id !== id) &&
+        get().sessions.some(s => s.id === id && !s.agentId && s.project_id)) {
+      ui.setSidebarSelection({ type: 'session', id })
+    }
     if (ui.splitRoot) {
       // If focused panel is empty — fill it
       if (ui.focusedPanelId) {

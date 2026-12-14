@@ -49,7 +49,19 @@ function escape(target: HTMLElement) {
   act(() => target.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
 }
 describe('sidebar dialog shortcuts', () => {
-  it.each([['p', 'add-project'], [',', 'settings']])('opens the dialog for Ctrl+%s', (key, dialog) => {
+  it('routes Ctrl+N to Add Project until there is a project to use', () => {
+    const projects = mocks.project.projects
+    mocks.project.projects = []
+    try {
+      const event = new KeyboardEvent('keydown', { key: 'n', ctrlKey: true, bubbles: true, cancelable: true })
+      act(() => host.querySelector('textarea')!.dispatchEvent(event))
+      expect(mocks.ui.openDialog).toHaveBeenCalledWith('add-project')
+      expect(event.defaultPrevented).toBe(true)
+    } finally {
+      mocks.project.projects = projects
+    }
+  })
+  it.each([['n', 'new-session'], ['p', 'add-project'], [',', 'settings']])('opens the dialog for Ctrl+%s', (key, dialog) => {
     const event = new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true })
     act(() => host.querySelector('textarea')!.dispatchEvent(event))
     expect(mocks.ui.openDialog).toHaveBeenCalledWith(dialog)

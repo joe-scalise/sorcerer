@@ -8,7 +8,6 @@ type DialogType =
   | 'new-session'
   | 'add-project'
   | 'import-sessions'
-  | 'feedback'
   | 'delete-session'
   | 'archive-session'
   | 'land-session'
@@ -114,8 +113,6 @@ interface UIState {
   // Display preferences
   showProviderBadges: boolean
   setShowProviderBadges: (v: boolean) => void
-  showFeedbackIcon: boolean
-  setShowFeedbackIcon: (v: boolean) => void
 }
 
 // --- Split tree helpers ---
@@ -157,7 +154,7 @@ export function getAllSessionIds(node: SplitNode): string[] {
   return getAllSessionIds(node.children[0]).concat(getAllSessionIds(node.children[1]))
 }
 
-function getFirstLeaf(node: SplitNode): SplitLeaf {
+export function getFirstLeaf(node: SplitNode): SplitLeaf {
   if (node.type === 'leaf') return node
   return getFirstLeaf(node.children[0])
 }
@@ -387,7 +384,7 @@ export const useUIStore = create<UIState>()(
       searchQuery: '',
       setSearchQuery: (query) => set({ searchQuery: query, ...(query ? { searchOpen: true } : {}) }),
       searchOpen: false,
-      openSearch: () => set({ searchOpen: true, sidebarCollapsed: false, sidebarHidden: false }),
+      openSearch: () => set({ searchOpen: true, sidebarCollapsed: false, sidebarHidden: false, focusModeSessionId: null }),
       closeSearch: () => set({ searchOpen: false, searchQuery: '' }),
 
       sidebarCollapsed: false,
@@ -531,14 +528,15 @@ export const useUIStore = create<UIState>()(
         const result = removeLeaf(state.splitRoot, panelId)
         if (!result || result.type === 'leaf') {
           set({ splitRoot: null, focusedPanelId: null, maximizedPanelId: null, focusModeSessionId: clearFocusMode })
-          if (result && result.type === 'leaf' && result.sessionId) {
-            useSessionStore.setState({ activeSessionId: result.sessionId })
+          if (result?.sessionId) {
+            useSessionStore.getState().setActiveSession(result.sessionId)
+          } else {
+            useSessionStore.setState({ activeSessionId: null })
           }
         } else {
-          const newFocused = state.focusedPanelId === panelId
-            ? getFirstLeaf(result).id
-            : state.focusedPanelId
-          set({ splitRoot: result, focusedPanelId: newFocused, maximizedPanelId: clearMaximized, focusModeSessionId: clearFocusMode })
+          const next = state.focusedPanelId === panelId ? getFirstLeaf(result) : null
+          set({ splitRoot: result, focusedPanelId: next?.id ?? state.focusedPanelId, maximizedPanelId: clearMaximized, focusModeSessionId: clearFocusMode })
+          if (next?.sessionId) useSessionStore.getState().setActiveSession(next.sessionId)
         }
       },
 
@@ -600,9 +598,7 @@ export const useUIStore = create<UIState>()(
       }),
 
       showProviderBadges: true,
-      setShowProviderBadges: (v) => set({ showProviderBadges: v }),
-      showFeedbackIcon: true,
-      setShowFeedbackIcon: (v) => set({ showFeedbackIcon: v })
+      setShowProviderBadges: (v) => set({ showProviderBadges: v })
     }),
     {
       name: 'sorcerer-ui-store',
@@ -616,7 +612,6 @@ export const useUIStore = create<UIState>()(
         sidebarWidth: state.sidebarWidth,
         agentPaneHeight: state.agentPaneHeight,
         showProviderBadges: state.showProviderBadges,
-        showFeedbackIcon: state.showFeedbackIcon,
         sidebarSelection: state.sidebarSelection,
         splitRoot: state.splitRoot,
         focusedPanelId: state.focusedPanelId,

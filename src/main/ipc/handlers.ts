@@ -11,6 +11,7 @@ import { PTYService } from '../services/pty-service'
 import { DatabaseService } from '../services/database-service'
 import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
+import { persistTerminalLaunch } from '../services/terminal-launch'
 import { isExternalWebUrl } from '../window-security'
 import { UpdateService, isTrustedUpdateSender } from '../services/update-service'
 import {
@@ -21,6 +22,7 @@ import {
   removeProject,
   syncWorktrees,
   getProjectGitStatus,
+  checkProjectGit,
   listSessions,
   createSession,
   spawnShell,
@@ -61,6 +63,7 @@ import {
   getNetworkIp,
   hasClaudeConversation,
   getSessionResumeHealth,
+  getSessionResumeHealthBatch,
   getSessionDiagnostics,
   listProviderSubAgents,
   loadQuickNote,
@@ -140,17 +143,7 @@ export function registerIPC(
       return null
     }
 
-    const projectPath = result.filePaths[0]
-    const name = path.basename(projectPath)
-
-    // Check if project already exists
-    const existing = dbService.listProjects().find((p: any) => p.path === projectPath)
-    if (existing) {
-      return existing // Return existing project instead of erroring
-    }
-
-    const id = uuidv4()
-    return dbService.addProject(id, name, projectPath)
+    return addProjectByPath(services, result.filePaths[0])
   })
 
   ipcMain.handle('system:pick-path', async (_event, options?: {
@@ -373,26 +366,7 @@ export function registerIPC(
   })
 
   ipcMain.handle('project:check-git', (_event, projectId: string) => {
-    const project = dbService.getProject(projectId)
-    if (!project) return { hasGit: false, hasCommits: false }
-    const hasGit = fs.existsSync(path.join(project.path as string, '.git'))
-    let hasCommits = false
-    if (hasGit) {
-      try {
-        // Quick check: HEAD ref exists
-        fs.accessSync(path.join(project.path as string, '.git', 'HEAD'))
-        const headContent = fs.readFileSync(path.join(project.path as string, '.git', 'HEAD'), 'utf8')
-        // If HEAD points to a ref, check if that ref file exists (has commits)
-        if (headContent.startsWith('ref: ')) {
-          const refPath = path.join(project.path as string, '.git', headContent.trim().slice(5))
-          hasCommits = fs.existsSync(refPath)
-        } else {
-          // Detached HEAD with a hash = has commits
-          hasCommits = true
-        }
-      } catch { /* no commits */ }
-    }
-    return { hasGit, hasCommits }
+    return checkProjectGit(services, projectId)
   })
 
   // ── Session operations ──────────────────────────────────────
@@ -460,13 +434,9 @@ export function registerIPC(
     })
 
     // Spawn plain shell in project root
-    ptyService.spawn(id, project.path as string)
+    await ptyService.spawn(id, project.path as string)
     const pid = ptyService.getPid(id)
-    if (pid) {
-      dbService.updateSession(id, { pid })
-    }
-
-    return session
+    return pid ? persistTerminalLaunch(ptyService, id, () => dbService.updateSession(id, { pid })) : session
   })
 
   ipcMain.handle('session:rename', (_event, sessionId: string, newName: string) => {
@@ -495,6 +465,10 @@ export function registerIPC(
 
   ipcMain.handle('session:resume-health', (_event, sessionId: string) => {
     return getSessionResumeHealth(services, sessionId)
+  })
+
+  ipcMain.handle('session:resume-health-batch', (_event, sessionIds: unknown) => {
+    return getSessionResumeHealthBatch(services, sessionIds)
   })
 
   ipcMain.handle('session:diagnostics', (_event, sessionId: string) => {
@@ -902,18 +876,6 @@ export function registerIPC(
 
   ipcMain.handle('system:workspaces-root', () => {
     return worktreeService.getWorkspacesRoot()
-  })
-
-  ipcMain.handle('system:memoryUsage', () => {
-    const metrics = app.getAppMetrics()
-    let totalMB = 0
-    const breakdown: { type: string; pid: number; mb: number }[] = []
-    for (const m of metrics) {
-      const mb = Math.round(m.memory.workingSetSize / 1024)
-      totalMB += mb
-      breakdown.push({ type: m.type, pid: m.pid, mb })
-    }
-    return { totalMB, breakdown, processCount: metrics.length }
   })
 
   // ── Remote access ──────────────────────────────────────────

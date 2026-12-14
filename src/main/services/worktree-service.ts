@@ -1,4 +1,5 @@
 import { simpleGit, type SimpleGit } from 'simple-git'
+import { worktreeBranchName } from '../../shared/worktree-branch'
 import path from 'path'
 import os from 'os'
 import fs from 'fs'
@@ -131,7 +132,7 @@ export class WorktreeService {
   async create(projectPath: string, sessionName: string): Promise<{ worktreePath: string; branch: string }> {
     const git: SimpleGit = simpleGit(projectPath)
     const repoName = path.basename(projectPath)
-    const branch = `${repoName}/${sessionName}`
+    const branch = worktreeBranchName(projectPath, sessionName)
     const worktreePath = path.join(this.workspacesRoot, repoName, sessionName)
     this.validateWorktreePath(worktreePath)
 
@@ -172,6 +173,12 @@ export class WorktreeService {
       await git.raw(['worktree', 'add', '-b', branch, worktreePath, baseBranch])
     } catch (err: any) {
       if (!err.message?.includes('already exists')) throw err
+
+      // A generated ref can coincide with a different session's literal name.
+      // Only an exact branch request may reuse the existing checkout behavior.
+      if (branch !== `${repoName}/${sessionName}`) {
+        throw new Error(`Branch "${branch}" already exists. Choose a different session name.`)
+      }
 
       // Branch exists — try to attach worktree to existing branch
       try {
