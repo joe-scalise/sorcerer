@@ -9,6 +9,7 @@ import { useProviders } from '../../hooks/useProviders'
 import { resolveNewSessionProjectId } from '../../utils/newSessionDefaults'
 import { revealProject } from '../../utils/revealProject'
 import { focusTerminal } from '../TerminalView'
+import { worktreeBranchName } from '../../../../shared/worktree-branch'
 
 export function NewSessionDialog() {
   const { activeDialog, dialogTargetId, closeDialog } = useUIStore()
@@ -148,7 +149,8 @@ export function NewSessionDialog() {
   } else if (useMainRepo) {
     hintText = 'Will use current branch in main repository.'
   } else {
-    hintText = <>An isolated worktree branch <span className="dialog-hint-mono">{project?.name || '...'}/{name || '...'}</span> will be created.</>
+    const branch = worktreeBranchName(project?.path || '...', name.trim() || '...')
+    hintText = <>Work in an isolated checkout on <span className="dialog-hint-mono">{branch}</span>.</>
   }
 
   return (
@@ -223,11 +225,6 @@ export function NewSessionDialog() {
             </DialogField>
           )}
         </div>
-        {selectedProvider?.apiKeyEnv && (
-          <div className="dialog-hint" style={{ marginTop: 4 }}>
-            Requires <code style={{ fontFamily: 'var(--font-mono)', fontSize: 11 }}>{selectedProvider.apiKeyEnv}</code> in your environment.
-          </div>
-        )}
         {selectedProvider?.usesFallbackModels && selectedProvider.supportsModelOverride && (
           <div className="dialog-hint" style={{ marginTop: 4 }}>
             Using bundled model suggestions. You can still enter any model manually.

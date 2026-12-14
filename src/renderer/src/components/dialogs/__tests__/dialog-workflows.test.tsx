@@ -17,14 +17,14 @@ const mocks = vi.hoisted(() => ({
   revealProject: vi.fn(),
   addToast: vi.fn(),
   addProjectByPath: vi.fn(),
-  provider: { id: 'claude', name: 'Claude', models: ['sonnet'], supportsModelOverride: true, defaultModel: 'sonnet' }
+  provider: { id: 'claude', name: 'Claude', apiKeyEnv: 'ANTHROPIC_API_KEY', models: ['sonnet'], supportsModelOverride: true, defaultModel: 'sonnet' }
 }))
 
 vi.mock('../../../stores/useUIStore', () => ({
   useUIStore: (selector?: (state: typeof mocks.ui) => unknown) => selector ? selector(mocks.ui) : mocks.ui
 }))
 vi.mock('../../../stores/useProjectStore', () => ({
-  useProjectStore: () => ({ projects: [{ id: 'a', name: 'Alpha' }, { id: 'b', name: 'Beta' }], addProjectByPath: mocks.addProjectByPath })
+  useProjectStore: () => ({ projects: [{ id: 'a', name: 'Alpha', path: 'C:\\Repos\\Real Folder\\' }, { id: 'b', name: 'Beta', path: '/beta' }], addProjectByPath: mocks.addProjectByPath })
 }))
 vi.mock('../../../stores/useSessionStore', () => ({
   useSessionStore: () => ({ sessions: [{ id: 'a', name: 'Feature' }], createSession: mocks.createSession, landOnMain: mocks.landOnMain })
@@ -69,6 +69,21 @@ afterEach(async () => {
 })
 
 describe('creation and landing workflows', () => {
+  it('previews the actual branch for a custom project label and submits the readable session name', async () => {
+    mocks.createSession.mockResolvedValueOnce({ session: null, error: 'Test' })
+    await act(async () => root.render(<NewSessionDialog />))
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Session name"]')!
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, '  Review auth  ')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    expect(host.querySelector('.dialog-readonly')?.textContent).toBe('Alpha')
+    expect(host.querySelector('.dialog-hint-mono')?.textContent).toBe('Real-Folder/Review-auth')
+    expect(host.textContent).not.toContain('Requires ANTHROPIC_API_KEY')
+    await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+    expect(mocks.createSession.mock.calls[0].slice(0, 3)).toEqual(['a', 'Review auth', false])
+  })
+
   it('discards stale Git results when switching projects', async () => {
     const first = deferred<{ hasGit: boolean; hasCommits: boolean }>()
     const second = deferred<{ hasGit: boolean; hasCommits: boolean }>()
