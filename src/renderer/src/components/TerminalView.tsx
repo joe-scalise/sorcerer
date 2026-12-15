@@ -2,6 +2,7 @@ import { useEffect, useRef, useCallback, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { getApi } from '../api/client'
+import { observeTerminalSize } from '../utils/terminalSizing'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useUIStore } from '../stores/useUIStore'
@@ -21,36 +22,34 @@ interface CachedTerminal {
   fitAddon: FitAddon
   pid?: number | null
   attached: boolean
-  fitVisiblePane?: () => void
+  sizing?: ReturnType<typeof observeTerminalSize>
   _ipcCleanup?: () => void
 }
 const terminalCache = new Map<string, CachedTerminal>()
 
 // Module-level font size — loaded lazily on first terminal mount, kept in sync via custom event
-let terminalFontSize = 13
+let terminalFontSize: number | undefined
 let fontSizeLoaded = false
 function ensureFontSizeLoaded() {
-  if (fontSizeLoaded) return
+  if (fontSizeLoaded || terminalFontSize !== undefined) return
   fontSizeLoaded = true
   getApi().settings.get('terminalFontSize').then((v: string | undefined) => {
-    const size = v ? Number(v) : 13
-    if (!size || size === terminalFontSize) return
-    terminalFontSize = size
-    for (const cached of terminalCache.values()) {
-      cached.terminal.options.fontSize = size
-      cached.fitVisiblePane?.()
-    }
+    // A settings change made while the initial read was in flight wins.
+    if (terminalFontSize === undefined && v) applyFontSize(Number(v))
   })
 }
 
-window.addEventListener('sorcerer:fontSizeChange', (e: Event) => {
-  const size = (e as CustomEvent).detail as number
-  if (!size) return
+function applyFontSize(size: number) {
+  if (!Number.isFinite(size) || size <= 0 || size === terminalFontSize) return
   terminalFontSize = size
   for (const cached of terminalCache.values()) {
     cached.terminal.options.fontSize = size
-    cached.fitVisiblePane?.()
+    cached.sizing?.fit()
   }
+}
+
+window.addEventListener('sorcerer:fontSizeChange', (e: Event) => {
+  applyFontSize((e as CustomEvent<number>).detail)
 })
 
 // Live theme updates — mirrors the fontSizeChange listener above
@@ -96,7 +95,7 @@ function AttachedTerminal({ sessionId, pid, isFocused }: TerminalViewProps) {
         cursorBlink: true,
         cursorStyle: 'bar',
         cursorInactiveStyle: 'none',
-        fontSize: terminalFontSize,
+        fontSize: terminalFontSize ?? 13,
         fontFamily: "'JetBrains Mono', 'Cascadia Code', 'Consolas', monospace",
         drawBoldTextInBrightColors: false,
         theme: toXtermTheme(theme),
@@ -206,35 +205,15 @@ function AttachedTerminal({ sessionId, pid, isFocused }: TerminalViewProps) {
     }
 
     const entry = cached
-    let visible = false
-    let lastCols = 0
-    let lastRows = 0
-    const fitVisiblePane = () => {
-      if (!visible || entry.fitVisiblePane !== fitVisiblePane) return
-      try {
-        fitAddon.fit()
-        const { cols, rows } = terminal
-        if (cols === lastCols && rows === lastRows) return
-        getApi().terminal.resize(sessionId, cols, rows)
-        lastCols = cols
-        lastRows = rows
-      } catch {
-        // Ignore fit errors during transitions
-      }
-    }
-    entry.fitVisiblePane = fitVisiblePane
-
-    // Observation includes the initial layout. Pixel changes within one cell
-    // do not require another native PTY resize.
-    const resizeObserver = new ResizeObserver(([pane]) => {
-      visible = pane.contentRect.width > 0 && pane.contentRect.height > 0
-      fitVisiblePane()
+    entry.sizing?.dispose()
+    const sizing = observeTerminalSize(containerRef.current, terminal, fitAddon, (cols, rows) => {
+      getApi().terminal.resize(sessionId, cols, rows)
     })
-    resizeObserver.observe(containerRef.current)
+    entry.sizing = sizing
 
     cleanupRef.current = () => {
-      if (entry.fitVisiblePane === fitVisiblePane) entry.fitVisiblePane = undefined
-      resizeObserver.disconnect()
+      if (entry.sizing === sizing) entry.sizing = undefined
+      sizing.dispose()
     }
   }, [sessionId, pid])
 
@@ -331,7 +310,7 @@ function AttachedTerminal({ sessionId, pid, isFocused }: TerminalViewProps) {
 export function disposeTerminal(sessionId: string) {
   const cached = terminalCache.get(sessionId)
   if (cached) {
-    cached.fitVisiblePane = undefined
+    cached.sizing?.dispose()
     if (cached._ipcCleanup) cached._ipcCleanup()
     cached.terminal.dispose()
     terminalCache.delete(sessionId)

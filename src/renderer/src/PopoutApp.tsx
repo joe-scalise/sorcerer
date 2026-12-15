@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { getApi } from './api/client'
+import { observeTerminalSize } from './utils/terminalSizing'
 import { getFeatures } from './features'
 import { getAppliedTheme, getThemeById, applyTheme, toXtermTheme } from './themes'
 import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, SplitVerticalIcon, BalanceLayoutIcon, MaximizeIcon, MinimizeIcon, EyeIcon } from './components/icons'
@@ -154,7 +155,7 @@ export function PopoutTerminal({ sessionId, onExited, focusRequest = 0 }: {
     if (!containerRef.current) return
 
     let disposed = false
-    let fitFrame: number | undefined
+    let fontChanged = false
 
     const theme = getAppliedTheme()
     const terminal = new Terminal({
@@ -175,24 +176,21 @@ export function PopoutTerminal({ sessionId, onExited, focusRequest = 0 }: {
     terminal.open(containerRef.current)
     termRef.current = { terminal, fitAddon }
 
-    getApi().settings.get('terminalFontSize').then((v: string | undefined) => {
-      if (disposed) return
-      const size = v ? Number(v) : 13
-      if (size && size !== 13) {
-        terminal.options.fontSize = size
-        try { fitAddon.fit() } catch {}
-      }
+    const sizing = observeTerminalSize(containerRef.current, terminal, fitAddon, (cols, rows) => {
+      getApi().terminal.resize(sessionId, cols, rows)
     })
-
-    getApi().popout.getScrollback(sessionId).then((scrollback: string) => {
-      if (disposed) return
-      if (scrollback) terminal.write(scrollback)
-      fitFrame = requestAnimationFrame(() => {
-        try {
-          fitAddon.fit()
-          getApi().terminal.resize(sessionId, terminal.cols, terminal.rows)
-        } catch {}
-      })
+    const applyFontSize = (size: number) => {
+      if (!Number.isFinite(size) || size <= 0 || size === terminal.options.fontSize) return
+      terminal.options.fontSize = size
+      sizing.fit()
+    }
+    const onFontSizeChange = (event: Event) => {
+      fontChanged = true
+      applyFontSize((event as CustomEvent<number>).detail)
+    }
+    window.addEventListener('sorcerer:fontSizeChange', onFontSizeChange)
+    getApi().settings.get('terminalFontSize').then((v: string | undefined) => {
+      if (!disposed && !fontChanged && v) applyFontSize(Number(v))
     })
 
     terminal.onData((data) => {
@@ -223,18 +221,10 @@ export function PopoutTerminal({ sessionId, onExited, focusRequest = 0 }: {
       onExitedRef.current()
     })
 
-    const resizeObserver = new ResizeObserver(() => {
-      try {
-        fitAddon.fit()
-        getApi().terminal.resize(sessionId, terminal.cols, terminal.rows)
-      } catch {}
-    })
-    resizeObserver.observe(containerRef.current)
-
     return () => {
       disposed = true
-      if (fitFrame !== undefined) cancelAnimationFrame(fitFrame)
-      resizeObserver.disconnect()
+      window.removeEventListener('sorcerer:fontSizeChange', onFontSizeChange)
+      sizing.dispose()
       unsubData()
       unsubExit()
       terminal.dispose()

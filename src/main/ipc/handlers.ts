@@ -2,7 +2,7 @@ import { getFeatureFlags, requireStandaloneAgents } from '../services/features'
 import { listInboxItems, createInboxItem, updateInboxItem, reorderInboxItem, deleteInboxItem } from './inbox-handlers'
 import type { WorkspaceCommand } from '../../shared/session'
 import type { InboxCreateInput, InboxUpdateInput } from '../../shared/inbox'
-import { ipcMain, dialog, shell, app } from 'electron'
+import { ipcMain, dialog, shell, app, BrowserWindow } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
 import os from 'os'
 import path from 'path'
@@ -679,6 +679,13 @@ export function registerIPC(
 
   // ── Terminal I/O ────────────────────────────────────────────
 
+  ipcMain.on('terminal:attach', ({ sender }, sessionId: string, attachment: number) => {
+    if (sender.isDestroyed()) return
+    // Append and send happen in the same turn in PTYService. Reply synchronously
+    // on that stream so everything before this marker is already in the snapshot.
+    sender.send(`terminal:data:${sessionId}`, ptyService.scrollback.getScrollback(sessionId), attachment)
+  })
+
   ipcMain.on('terminal:write', (_event, sessionId: string, data: string) => {
     terminalWrite(services, sessionId, data)
   })
@@ -707,8 +714,15 @@ export function registerIPC(
     return getSetting(services, key)
   })
 
-  ipcMain.handle('settings:set', (_event, key: string, value: string) => {
-    return setSetting(services, key, value)
+  ipcMain.handle('settings:set', ({ sender }, key: string, value: string) => {
+    setSetting(services, key, value)
+    if (key === 'terminalFontSize') {
+      for (const win of BrowserWindow.getAllWindows()) {
+        if (!win.isDestroyed() && win.webContents !== sender) {
+          win.webContents.send('terminal:font-size', Number(value))
+        }
+      }
+    }
   })
 
   ipcMain.handle('inbox:list', () => listInboxItems(services))

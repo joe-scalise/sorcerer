@@ -13,12 +13,14 @@ Grab the latest release for your platform:
 
 **Linux (including Arch and Omarchy):** Download the x86-64 `.AppImage`, keep it
 in a folder such as `~/Applications`, and enable **Allow executing file as program**
-in your file manager's properties before opening it. From a terminal in that
-folder, you can instead run:
+in your file manager's properties before opening it. To launch from a terminal
+in that folder, replace the example filename below with the exact one you
+downloaded. This picks the right version even if you keep older builds.
 
 ```bash
-chmod +x Sorcerer-*.AppImage
-./Sorcerer-*.AppImage
+app="./Sorcerer-1.13.3-linux-x86_64.AppImage"
+chmod +x "$app"
+"$app"
 ```
 
 Starting with v1.11.1, the AppImage includes its FUSE runtime; installing `fuse2`

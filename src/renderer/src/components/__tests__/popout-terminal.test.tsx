@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => ({
   instances: [] as any[],
   exit: undefined as undefined | ((code: number) => void),
   unsubscribe: vi.fn(),
-  scrollback: vi.fn(),
+  subscribe: vi.fn(),
   syncPanels: vi.fn(),
   getEntities: vi.fn(async (ids: string[]) => ({
     sessions: ids.map(id => ({ id, name: id, status: 'active' })), projects: [], agents: []
@@ -50,7 +50,7 @@ vi.mock('../../api/client', () => ({ getApi: () => ({
   settings: { get: mocks.settings },
   session: { resume: mocks.resume },
   popout: {
-    getScrollback: mocks.scrollback, notifySessionUpdated: vi.fn(),
+    notifySessionUpdated: vi.fn(),
     onFocusPanel: mocks.onFocusPanel, onAssignPanel: mocks.onAssignPanel,
     onThemeUpdate: () => () => {}, onSessionUpdated: () => () => {},
     syncPanels: mocks.syncPanels, setSelectionTargetReady: vi.fn(),
@@ -59,7 +59,7 @@ vi.mock('../../api/client', () => ({ getApi: () => ({
   terminal: {
     write: mocks.write,
     resize: mocks.resize,
-    onData: () => mocks.unsubscribe,
+    onData: mocks.subscribe,
     onExit: (_id: string, callback: (code: number) => void) => {
       mocks.exit = callback
       return mocks.unsubscribe
@@ -73,7 +73,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.instances.length = 0
   mocks.settings.mockResolvedValue(undefined)
-  mocks.scrollback.mockResolvedValue('saved output')
+  mocks.subscribe.mockReturnValue(mocks.unsubscribe)
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
   vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
@@ -154,7 +154,7 @@ it('releases a background terminal on exit while the current session stays inter
   expect(useSessionStore.getState().sessions.map((session) => session.status)).toEqual(['idle', 'active'])
 })
 
-it('sends the initial PTY size, skips unchanged cell dimensions, and resizes again on reattachment', async () => {
+it.each(['main', 'popout'])('sends the initial %s PTY size, skips unchanged cells and resizes on reattachment', async (surface) => {
   let observeSize!: (entries: { contentRect: { width: number; height: number } }[]) => void
   vi.stubGlobal('ResizeObserver', class {
     constructor(callback: typeof observeSize) { observeSize = callback }
@@ -162,7 +162,10 @@ it('sends the initial PTY size, skips unchanged cell dimensions, and resizes aga
     disconnect() {}
   })
   const report = (width: number, height = 400) => observeSize([{ contentRect: { width, height } }])
-  await act(async () => root.render(<TerminalView sessionId="keyboard-test" />))
+  const pane = surface === 'main'
+    ? <TerminalView sessionId="keyboard-test" />
+    : <PopoutTerminal sessionId="keyboard-test" onExited={() => {}} />
+  await act(async () => root.render(pane))
   report(0, 0)
   expect(mocks.resize).not.toHaveBeenCalled()
   report(640)
@@ -175,7 +178,7 @@ it('sends the initial PTY size, skips unchanged cell dimensions, and resizes aga
   await act(async () => root.render(null))
   report(656)
   expect(mocks.resize).toHaveBeenCalledTimes(2)
-  await act(async () => root.render(<TerminalView sessionId="keyboard-test" />))
+  await act(async () => root.render(pane))
   report(648)
   expect(mocks.resize).toHaveBeenCalledTimes(3)
 })
@@ -278,7 +281,7 @@ it('balances a popout without refetching sessions, resyncing ownership or restar
     expect(terminals).toHaveLength(3)
     mocks.getEntities.mockClear()
     mocks.syncPanels.mockClear()
-    mocks.scrollback.mockClear()
+    mocks.subscribe.mockClear()
     act(() => {
       columns[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     })
@@ -288,7 +291,7 @@ it('balances a popout without refetching sessions, resyncing ownership or restar
     expect(columns[1].getAttribute('aria-valuenow')).toBe('50')
     expect(mocks.getEntities).not.toHaveBeenCalled()
     expect(mocks.syncPanels).not.toHaveBeenCalled()
-    expect(mocks.scrollback).not.toHaveBeenCalled()
+    expect(mocks.subscribe).not.toHaveBeenCalled()
     terminals.forEach((element, i) => expect(host.querySelectorAll('.popout-terminal')[i]).toBe(element))
     await act(async () => host.querySelectorAll<HTMLButtonElement>('.split-panel-close')[1].click())
     expect(host.querySelector('[role="separator"]')?.getAttribute('aria-valuenow')).toBe('50')
@@ -334,7 +337,7 @@ it('keeps the terminal and subscriptions across metadata renders and uses the la
   expect(mocks.instances).toHaveLength(1)
   expect(terminal.dispose).not.toHaveBeenCalled()
   expect(mocks.unsubscribe).not.toHaveBeenCalled()
-  expect(mocks.scrollback).toHaveBeenCalledTimes(1)
+  expect(mocks.subscribe).toHaveBeenCalledTimes(1)
   act(() => mocks.exit!(0))
   expect(first).not.toHaveBeenCalled()
   expect(latest).toHaveBeenCalledOnce()
@@ -344,15 +347,37 @@ it('keeps the terminal and subscriptions across metadata renders and uses the la
   expect(mocks.instances).toHaveLength(2)
 })
 
-it('ignores initialization results arriving after unmount', async () => {
-  let resolveScrollback!: (value: string) => void
+it('refits a popout on live font changes and ignores an older settings read', async () => {
   let resolveSettings!: (value: string) => void
-  mocks.scrollback.mockReturnValue(new Promise<string>(resolve => { resolveScrollback = resolve }))
+  mocks.settings.mockReturnValueOnce(new Promise<string>(resolve => { resolveSettings = resolve }))
+  vi.stubGlobal('ResizeObserver', class {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe() {
+      this.callback([{ contentRect: { width: 640, height: 400 } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+    }
+    disconnect() {}
+  })
+  const changeSize = (detail: number) => window.dispatchEvent(new CustomEvent('sorcerer:fontSizeChange', { detail }))
+  await act(async () => root.render(<PopoutTerminal sessionId="one" onExited={() => {}} />))
+  const terminal = mocks.instances[0]
+  terminal.cols = 60
+  changeSize(18)
+  await act(async () => resolveSettings('12'))
+  expect(terminal.options.fontSize).toBe(18)
+  expect(mocks.resize.mock.calls).toEqual([['one', 80, 24], ['one', 60, 24]])
+  expect(mocks.subscribe).toHaveBeenCalledOnce()
+  act(() => root.render(null))
+  changeSize(13)
+  expect(terminal.options.fontSize).toBe(18)
+})
+
+it('ignores initialization results arriving after unmount', async () => {
+  let resolveSettings!: (value: string) => void
   mocks.settings.mockReturnValue(new Promise<string>(resolve => { resolveSettings = resolve }))
   await act(async () => root.render(<PopoutTerminal sessionId="one" onExited={() => {}} />))
   const terminal = mocks.instances[0]
   act(() => root.render(null))
-  await act(async () => { resolveScrollback('late output'); resolveSettings('18') })
+  await act(async () => resolveSettings('18'))
   expect(terminal.write).not.toHaveBeenCalled()
   expect(terminal.options).toEqual({})
   expect(mocks.resize).not.toHaveBeenCalled()

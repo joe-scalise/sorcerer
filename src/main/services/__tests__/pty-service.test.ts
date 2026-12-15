@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BrowserWindow, WebContents } from 'electron'
 import { EventEmitter } from 'node:events'
+import os from 'node:os'
 
 const mocked = vi.hoisted(() => ({ spawn: vi.fn() }))
 vi.mock('node-pty', () => ({ spawn: mocked.spawn }))
@@ -11,7 +12,7 @@ function setup() {
   const send = vi.fn()
   const window = { isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow
   const service = new PTYService(window)
-  const spawn = (id: string, pid = 42) => {
+  const spawn = (id: string, pid = 42, options: Parameters<PTYService['spawn']>[2] = { command: 'fake-shell' }) => {
     let exitCallback!: (event: { exitCode: number }) => void
     const process = {
       pid,
@@ -20,7 +21,7 @@ function setup() {
       onExit: vi.fn((callback) => { exitCallback = callback })
     }
     mocked.spawn.mockReturnValueOnce(process)
-    const started = service.spawn(id, '.', { command: 'fake-shell' })
+    const started = service.spawn(id, '.', options)
     return {
       ...process, started,
       connect: (value: number) => { process.pid = value },
@@ -33,7 +34,56 @@ function setup() {
 
 afterEach(() => {
   vi.useRealTimers()
+  vi.unstubAllEnvs()
   vi.restoreAllMocks()
+})
+
+describe('PTY color capabilities', () => {
+  it('advertises truecolor to providers launched from a desktop without a parent terminal', async () => {
+    vi.stubEnv('TERM', undefined)
+    vi.stubEnv('COLORTERM', undefined)
+    const { spawn } = setup()
+    const provider = spawn('session', 42, { command: 'codex' })
+    const { name, env } = mocked.spawn.mock.lastCall![2]
+    expect(name).toBe('xterm-256color')
+    expect(env.TERM).toBe(name)
+    expect(env.COLORTERM).toBe('truecolor')
+    expect(process.env.TERM).toBeUndefined()
+    expect(process.env.COLORTERM).toBeUndefined()
+    await provider.exit()
+  })
+
+  it('describes the embedded terminal to shells while respecting an explicit color opt-out', async () => {
+    vi.stubEnv('TERM', 'dumb')
+    vi.stubEnv('COLORTERM', '')
+    vi.stubEnv('NO_COLOR', '1')
+    const { spawn } = setup()
+    const shell = spawn('shell', 42, {})
+    const { env } = mocked.spawn.mock.lastCall![2]
+    expect(env.TERM).toBe('xterm-256color')
+    expect(env.COLORTERM).toBe('truecolor')
+    expect(env.NO_COLOR).toBe('1')
+    await shell.exit()
+  })
+
+  it('keeps one case-insensitive color setting per key on Windows, with launch overrides last', async () => {
+    vi.spyOn(os, 'platform').mockReturnValue('win32')
+    vi.stubEnv('Term', 'dumb')
+    vi.stubEnv('ColorTerm', 'old')
+    const { spawn } = setup()
+    const session = spawn('custom', 42, {
+      command: 'custom',
+      env: { Term: 'vt100', COLORTERM: '', CUSTOM: 'yes' }
+    })
+    const { name, env } = mocked.spawn.mock.lastCall![2]
+    expect(name).toBe('vt100')
+    expect(env.TERM).toBe(name)
+    expect(env.COLORTERM).toBe('')
+    expect(env.Term).toBeUndefined()
+    expect(env.ColorTerm).toBeUndefined()
+    expect(env.CUSTOM).toBe('yes')
+    await session.exit()
+  })
 })
 
 describe('Deferred Windows terminal connections', () => {

@@ -13,6 +13,24 @@ interface PTYSession {
 
 type ExitListener = (sessionId: string, exitCode: number, stopRequested: boolean, launched: boolean) => void | Promise<void>
 
+// Desktop launches may have no parent terminal. On Windows node-pty's name
+// doesn't set TERM, and CLIs such as Codex check COLORTERM for RGB.
+const terminalCapabilities = { TERM: 'xterm-256color', COLORTERM: 'truecolor' }
+
+function terminalEnvironment(overrides?: Record<string, string>): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {}
+  const windows = os.platform() === 'win32'
+  for (const source of [process.env, terminalCapabilities, overrides]) {
+    if (!source) continue
+    for (const [key, value] of Object.entries(source)) {
+      // Windows can read an inherited "Term" before a later "TERM".
+      const name = windows && /^(?:COLOR)?TERM$/i.test(key) ? key.toUpperCase() : key
+      env[name] = value
+    }
+  }
+  return env
+}
+
 export class PTYService {
   private sessions: Map<string, PTYSession> = new Map()
   /** Includes terminated PTYs until their real exit event and listeners finish. */
@@ -25,7 +43,7 @@ export class PTYService {
   /** Extra windows that should receive terminal data for a given session */
   private extraListeners: Map<string, Set<WebContents>> = new Map()
   private observedWindows = new WeakSet<WebContents>()
-  /** Scrollback buffer for terminal replay in pop-out windows */
+  /** Recent output for newly attached terminals and reconnecting remote clients. */
   readonly scrollback: ScrollbackBuffer = new ScrollbackBuffer()
 
   constructor(mainWindow: BrowserWindow) {
@@ -118,15 +136,13 @@ export class PTYService {
       args = os.platform() === 'win32' && !file.includes('bash') ? [] : ['--login']
     }
 
+    const env = terminalEnvironment(options?.env)
     const ptyProcess = pty.spawn(file, args, {
-      name: 'xterm-256color',
+      name: env.TERM,
       cols: 120,
       rows: 30,
       cwd,
-      env: {
-        ...process.env,
-        ...options?.env
-      } as Record<string, string>
+      env
     })
 
     let finishExit!: (error?: Error) => void
@@ -145,7 +161,7 @@ export class PTYService {
 
     const sendOutput = (data: string) => {
       if (session.processExited) return
-      // Store in scrollback for pop-out replay
+      // Append before broadcasting so a new attachment can replay up to this point.
       this.scrollback.append(sessionId, data)
 
       // Send to main window
