@@ -3,6 +3,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+const { randomUUID } = require('node:crypto')
 const { spawnSync } = require('node:child_process')
 const { captureSmoke } = require('./capture-smoke.cjs')
 
@@ -19,6 +20,17 @@ if (process.argv[2] !== '--child') {
   fs.mkdirSync(env.APPDATA)
   fs.mkdirSync(env.LOCALAPPDATA)
   try {
+    // Give Quick Notes a real parent without starting a shell or calling a provider.
+    env.COPILOT_HOME = path.join(profile, '.copilot')
+    env.CODEX_HOME = path.join(profile, '.codex')
+    env.CLAUDE_CONFIG_DIR = path.join(profile, '.claude')
+    const thread = randomUUID()
+    const cwd = path.join(profile, 'Release check')
+    const history = path.join(env.COPILOT_HOME, 'session-state', thread, 'events.jsonl')
+    const transcript = JSON.stringify({ type: 'session.start', data: { sessionId: thread, context: { cwd } } })
+    fs.mkdirSync(cwd)
+    fs.mkdirSync(path.dirname(history), { recursive: true })
+    fs.writeFileSync(history, transcript)
     if (appRoot.endsWith('.asar')) {
       // Test outside the checkout so missing shipped dependencies cannot fall
       // back to the development node_modules in ancestor directories.
@@ -29,13 +41,14 @@ if (process.argv[2] !== '--child') {
       appRoot = isolatedRoot
     }
     for (const phase of ['write', 'read']) {
-      const result = spawnSync(require('electron'), [__filename, '--child', appRoot, profile, phase], {
+      const result = spawnSync(require('electron'), [__filename, '--child', appRoot, profile, phase, thread], {
         env, windowsHide: true, stdio: 'inherit', timeout: 60000
       })
       if (result.error || result.status !== 0) throw result.error || new Error(`App smoke ${phase} exited ${result.status}`)
       if (!fs.existsSync(path.join(profile, `smoke-${phase}.ok`))) throw new Error(`App exited before completing the ${phase} smoke check`)
     }
-    console.log('Application smoke passed: renderer/preload boot, database IPC, saved notes across restart, clean shutdown')
+    if (fs.readFileSync(history, 'utf8') !== transcript) throw new Error('Removal changed the CLI history')
+    console.log('Application smoke passed: boot, import, notes across restart, local-only removal, clean shutdown')
   } catch (error) {
     console.error(error)
     process.exitCode = 1
@@ -49,6 +62,7 @@ if (process.argv[2] !== '--child') {
   const appRoot = path.resolve(process.argv[3])
   const profile = path.resolve(process.argv[4])
   const phase = process.argv[5]
+  const thread = process.argv[6]
   // Covers every os.homedir consumer, including DB, workspaces and CLI settings.
   os.homedir = () => profile
   app.setPath('home', profile)
@@ -78,13 +92,23 @@ if (process.argv[2] !== '--child') {
         })`)
         const result = await window.webContents.executeJavaScript(`(async () => {
           const api = window.sorcerer;
-          const projects = await api.project.list();
-          if (projects.length !== 0) throw new Error('Smoke profile is not empty');
-          if (${JSON.stringify(phase)} === 'write') {
-            await api.quickNotes.save('smoke-note', 'smoke-parent', 'session', 'release persistence check');
-          }
-          const note = await api.quickNotes.load('smoke-parent', 'session');
+          const writing = ${JSON.stringify(phase)} === 'write';
+          const thread = ${JSON.stringify(thread)};
+          if (writing && (await api.project.list()).length !== 0) throw new Error('Smoke profile is not empty');
+          if (writing) await api.session.import(['copilot:' + thread]);
+          const [target] = await api.session.list();
+          if (target?.provider_session_id !== thread) throw new Error('Imported test session missing');
+          if (writing) await api.quickNotes.save('smoke-note', target.id, 'session', 'release persistence check');
+          const note = await api.quickNotes.load(target.id, 'session');
           if (note?.content !== 'release persistence check') throw new Error('Note persistence check failed');
+          if (!writing) {
+            const [project] = await api.project.list();
+            await api.session.manage({ action: 'remove', target, projectPath: project.path });
+            await api.quickNotes.save('smoke-note', target.id, 'session', 'late autosave');
+            if ((await api.session.list()).length || await api.quickNotes.load(target.id, 'session')) {
+              throw new Error('Removal or late autosave check failed');
+            }
+          }
           return document.querySelector('.app-shell').textContent.length;
         })()`)
         if (!result) throw new Error('Rendered app is empty')
