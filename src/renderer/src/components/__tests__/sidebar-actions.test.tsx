@@ -103,6 +103,7 @@ describe('contextual creation', () => {
   })
 
   it('keeps New session last and separate from the folder toggle as sessions are added', () => {
+    vi.useFakeTimers()
     act(() => root.render(<ProjectTree />))
     const create = host.querySelector<HTMLButtonElement>('[aria-label="New session in Alpha"]')!
     const lastAction = () => host.querySelector('.project-actions')?.lastElementChild
@@ -116,7 +117,28 @@ describe('contextual creation', () => {
       expect(useUIStore.getState()).toMatchObject({ activeDialog: 'new-session', dialogTargetId: 'a' })
       expect(useUIStore.getState().expandedProjects.has('a')).toBe(expanded)
       act(() => useUIStore.getState().closeDialog())
+      act(() => vi.advanceTimersByTime(150))
+      expect(useUIStore.getState().activeDialog).toBeNull()
     }
+  })
+
+  it.each(['settings', 'new-session'] as const)('keeps %s open when the previous dialog finishes closing', next => {
+    vi.useFakeTimers()
+    const { openDialog, closeDialog } = useUIStore.getState()
+    openDialog('new-session', 'a')
+    closeDialog()
+    vi.advanceTimersByTime(100)
+    const target = next === 'new-session' ? 'b' : undefined
+    openDialog(next, target)
+    vi.advanceTimersByTime(50)
+    expect(useUIStore.getState()).toMatchObject({
+      activeDialog: next, dialogTargetId: target ?? null, dialogClosing: false
+    })
+    closeDialog()
+    vi.advanceTimersByTime(150)
+    expect(useUIStore.getState()).toMatchObject({
+      activeDialog: null, dialogTargetId: null, dialogClosing: false
+    })
   })
 
   it('preserves the original project row and reveals its group after re-adding its folder', async () => {
