@@ -234,6 +234,13 @@
 @container (max-width: 385px) {
   .workspace-row .workspace-state span { display: none; }
   .workspace-state { min-width: 0; }
+  .workspace-heading { margin-bottom: 12px; }
+  .workspace-controls button.workspace-action { padding-inline: 4px; }
+  .workspace-filters { margin-top: 6px; gap: 2px; }
+  .workspace-filters button { padding-inline: 4px; }
+  .workspace-filters span { margin-left: 4px; }
+}
+@container (max-width: 289px) {
   .workspace-controls { grid-template-columns: 1fr; }
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { SplitContainer } from './SplitContainer'
 import { getApi } from '../api/client'
 import { WorkspaceButton, WorkspaceOverview } from './WorkspaceOverview'
+import { useRecordVisit } from '../stores/useSessionHistory'
 import { Updates } from './Updates'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useProjectStore } from '../stores/useProjectStore'
@@ -643,11 +644,14 @@ export function MainContent() {
   const { sessions, activeSessionId, setActiveSession, deleteSession, createQuickTerminal, addLocalSession } = useSessionStore()
   const { projects } = useProjectStore()
   const { agents: agentsList } = useAgentStore()
-  const { splitRoot, splitRight, splitDown, maximizedPanelId, focusModeSessionId, exitFocusMode, spotlightMode, toggleSpotlightMode } = useUIStore()
+  const { splitRoot, splitRight, splitDown, focusedPanelId, maximizedPanelId, focusModeSessionId, exitFocusMode, spotlightMode, toggleSpotlightMode } = useUIStore()
   const { particlesEnabled, particleIntensity, emptyAnimation } = useAnimationSettings()
   const [workspaceClosed, setWorkspaceClosed] = useState(false)
 
   const activeSession = sessions.find((s) => s.id === activeSessionId)
+  const viewedPanel = maximizedPanelId || focusedPanelId
+  const viewedId = focusModeSessionId || (splitRoot && viewedPanel ? findLeaf(splitRoot, viewedPanel)?.sessionId : activeSessionId)
+  useRecordVisit(viewedId === activeSessionId ? activeSession : sessions.find(s => s.id === viewedId))
   const activeAgent = !activeSession && activeSessionId
     ? agentsList.find((a) => a.id === activeSessionId)
     : undefined

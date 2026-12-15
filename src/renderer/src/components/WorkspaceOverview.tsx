@@ -10,7 +10,8 @@ import type { Session } from '../types'
 import { sameWorkspaceTarget } from '../../../shared/session'
 import { Dialog } from './Dialog'
 import { WorkspaceSessionActions } from './WorkspaceSessionActions'
-import { AlertTriangleIcon, ArchiveIcon, MoreHorizontalIcon, FolderPlusIcon, GitBranchIcon, PlusIcon, SearchIcon, SplitHorizontalIcon, TerminalIcon, WorkspaceIcon } from './icons'
+import { WorkspaceHistory } from './WorkspaceHistory'
+import { AlertTriangleIcon, ArchiveIcon, ClockIcon, MoreHorizontalIcon, FolderPlusIcon, GitBranchIcon, PlusIcon, SearchIcon, SplitHorizontalIcon, TerminalIcon, WorkspaceIcon } from './icons'
 import '../styles/workspace.css'
 
 function reviewReason(s: Session, checks: ReturnType<typeof useResumeChecks.getState>) {
@@ -64,7 +65,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
   const showQuickSwitch = useUIStore(s => s.sidebarCollapsed || s.sidebarHidden)
   const popped = useUIStore(s => s.poppedOutSessionIds)
   const split = useUIStore(s => s.splitRoot)
-  const [view, setView] = useState<typeof filters[number]>('All')
+  const [view, setView] = useState<typeof filters[number] | 'History'>('All')
   const [managed, setManaged] = useState<Session | null>(null)
   const pending = useSessionStore(s => s.pendingActions)
   const filterBar = useRef<HTMLDivElement>(null)
@@ -74,7 +75,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
     trigger.current?.focus()
   }
   const scopePicker = useRef<HTMLSelectElement>(null)
-  const [scope, setScope] = useState(() => target?.groupId ? 'group:' + target.groupId : '')
+  const [selection, setScope] = useState(() => target?.groupId ? 'group:' + target.groupId : '')
   const [pair, setPair] = useState<string[] | null>(null)
   // When the overview is already on screen, consume the request in place.
   // The titlebar dialog instead owns it until it closes.
@@ -95,7 +96,8 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
   const inventory = useMemo(() => sessions
     .filter(s => !s.agentId && (s.status === 'active' || s.status === 'idle'))
     .sort((a, b) => Number(!!reviewReason(b, checks)) - Number(!!reviewReason(a, checks)) || eventTime(b) - eventTime(a)), [sessions, checks])
-  const groupId = scope.startsWith('group:') ? scope.slice(6) : null
+  const groupId = selection.startsWith('group:') ? groups.find(g => g.id === selection.slice(6))?.id : null
+  const scope = groupId || projectById.has(selection) ? selection : ''
   const groupProjects = groupId ? projects.filter(p => p.group_id === groupId) : null
   const emptyGroup = groupProjects?.length === 0
   const matches = useMemo(() => query.trim()
@@ -116,6 +118,11 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
   const pairing = !split && pair !== null
   const filter = view === 'Archived' && (!archived.length || pairing) ? 'All' : view
   const canPair = !split && inventory.filter(s => !popped.has(s.id)).length >= 2
+  const clearFilters = () => { setScope(''); setQuery(''); setManaged(null) }
+  const openSession = (session: Session) => {
+    dismiss?.()
+    void activateSession(session.id)
+  }
   const start = () => {
     dismiss?.()
     if (projects.length) openDialog('new-session', groupProjects?.length === 1 ? groupProjects[0].id : scope || undefined)
@@ -164,7 +171,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
         </label>
         {(canPair || pairing) && <button className="workspace-action" aria-pressed={pairing} onClick={() => {
           setManaged(null)
-          if (view === 'Archived') setView('All')
+          if (view === 'Archived' || view === 'History') setView('All')
           setPair(pairing ? null : [])
         }}>
           <SplitHorizontalIcon />{pairing ? 'Cancel' : 'Pair sessions'}
@@ -187,8 +194,15 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
         }}>
           {f}<span>{views[f].length}</span>
         </button>)}
+        {!pairing && <button className="workspace-history-tab" aria-pressed={filter === 'History'}
+          onClick={() => { setManaged(null); setView('History') }}>
+          <ClockIcon aria-hidden="true" />History
+        </button>}
       </div>
-      <div className="workspace-rows" key={scope + filter + query}>
+      {filter === 'History' ? <WorkspaceHistory inventory={inventory} projects={projectById}
+        matches={inScope} clearFilters={clearFilters} open={openSession}
+        status={s => reviewReason(s, checks) || (popped.has(s.id) ? 'Popout' : panels.has(s.id) ? 'In split' : s.status === 'active' ? 'Running' : 'Idle')} />
+      : <div className="workspace-rows" key={scope + filter + query}>
         {filter === 'Review' && views.Review.length > 0 && <p className="workspace-hint">Open a session to review its exit or resume warning. Use the actions menu to archive or delete it.</p>}
         {filter === 'Archived' && views.Archived.length > 0 && <p className="workspace-hint">Choose a session to restore it to Idle or delete it.</p>}
         {views[filter].length === 0 && <p className="workspace-hint" role="status">
@@ -196,7 +210,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
             : filter === 'Review' && !query ? 'No nonzero exits or known resume warnings.'
             : !inventory.length && filter === 'All' && !query && !scope ? 'Your sessions are in Archived. Restore one or start a new session.'
               : 'No sessions match this view.'}
-          {(scope || query) && <button onClick={() => { setScope(''); setQuery(''); setManaged(null); setView('All') }}>Clear filters</button>}
+          {(scope || query) && <button onClick={() => { clearFilters(); setView('All') }}>Clear filters</button>}
         </p>}
         {views[filter].map(s => {
           const reason = reviewReason(s, checks)
@@ -229,8 +243,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
                 } else if (pairing) {
                   setPair(picked < 0 ? [...selected, s.id] : selected.filter(id => id !== s.id))
                 } else {
-                  dismiss?.()
-                  void activateSession(s.id)
+                  openSession(s)
                 }
               }}>
               <span className="workspace-glyph">{pairing ? (picked < 0 ? '＋' : picked ? 'R' : 'L') : reason ? <AlertTriangleIcon /> : isArchived ? <ArchiveIcon /> : <TerminalIcon />}</span>
@@ -255,7 +268,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
               }} />}
           </div>
         })}
-      </div>
+      </div>}
     </div>
   </section>
 })

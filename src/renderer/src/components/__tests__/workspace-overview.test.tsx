@@ -8,6 +8,7 @@ import { useProjectStore } from '../../stores/useProjectStore'
 import { detachSessions, useSessionStore } from '../../stores/useSessionStore'
 import { useUIStore, getAllSessionIds } from '../../stores/useUIStore'
 import { shareResumeChecks, useResumeChecks } from '../../stores/useResumeChecks'
+import { useSessionHistory } from '../../stores/useSessionHistory'
 import type { Session } from '../../types'
 
 vi.mock('../TerminalView', () => ({ disposeTerminal: vi.fn(), focusTerminal: vi.fn() }))
@@ -36,6 +37,7 @@ beforeEach(() => {
     item('Old', { status: 'archived' }), item('Gone', { status: 'deleted' })
   ], activeSessionId: null })
   useResumeChecks.setState({}, true)
+  useSessionHistory.setState(useSessionHistory.getInitialState())
   useUIStore.setState({ workspaceTarget: null, splitRoot: null, focusedPanelId: null, activeDialog: null, poppedOutSessionIds: new Set(), sidebarCollapsed: false, sidebarHidden: false })
   host = document.createElement('div')
   document.body.append(host)
@@ -317,6 +319,89 @@ it('filters by group name and keeps direct project filtering available', () => {
   expect(rows()).toHaveLength(2)
   expect(button('Deploy')).toBeUndefined()
   expect(host.querySelector('option[value="b"]')?.textContent).toBe('Beta')
+})
+
+it('draws real returns, shows gaps when scoped, and opens an existing session without a restart', () => {
+  groupAlpha()
+  const history = useSessionHistory.getState()
+  for (const id of ['Build', 'Deploy', 'Docs', 'Build']) history.record(id)
+  act(() => root.render(<WorkspaceButton />))
+  act(() => useUIStore.getState().openWorkspace('g'))
+  click(button('History'))
+  const visits = document.querySelectorAll<HTMLButtonElement>('.history-visit')
+  expect(visits).toHaveLength(3)
+  expect(visits[0].textContent).toContain('Build')
+  expect(visits[0].textContent).toContain('2 other sessions')
+  expect(document.querySelector('.history-gap')?.textContent).toContain('1 other visit')
+  expect(document.querySelectorAll('.history-visit svg path').length).toBeGreaterThan(0)
+  expect(button('Deploy')).toBeUndefined()
+  expect(activateSession).not.toHaveBeenCalled()
+  click(visits[1])
+  expect(document.querySelector('[role=dialog]')).toBeNull()
+  expect(activateSession).toHaveBeenCalledExactlyOnceWith('Docs')
+})
+
+it('keeps history optional, confirms clearing, and does not remove any sessions or notes', () => {
+  const history = useSessionHistory.getState()
+  history.record('Build')
+  act(() => root.render(<WorkspaceOverview />))
+  click(button('History'))
+  click(selector('[aria-label="Pause history"]'))
+  expect(useSessionHistory.getState().recording).toBe(false)
+  click(selector('[aria-label="Clear history"]'))
+  click(button('Cancel'))
+  expect(document.querySelectorAll('.history-visit')).toHaveLength(1)
+  click(selector('[aria-label="Clear history"]'))
+  click(button('Clear visits'))
+  expect(document.querySelectorAll('.history-visit')).toHaveLength(0)
+  expect(useSessionStore.getState().sessions).toHaveLength(5)
+  expect(useSessionStore.getState().manageSession).not.toHaveBeenCalled()
+  click(selector('[aria-label="Resume history"]'))
+  expect(useSessionHistory.getState().recording).toBe(true)
+  click(button('All'))
+  expect(rows()).toHaveLength(3)
+})
+
+it('only offers to clear history filters when they hide available sessions', () => {
+  groupAlpha()
+  useSessionHistory.getState().record('Old')
+  act(() => root.render(<WorkspaceOverview />))
+  click(button('History'))
+  expect(button('Clear filters')).toBeUndefined()
+  expect(host.textContent).toContain('No visits to running or idle sessions')
+  act(() => useSessionHistory.getState().record('Deploy'))
+  const select = host.querySelector('select')!
+  act(() => {
+    select.value = 'group:g'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(host.textContent).toContain('No visits match')
+  click(button('Clear filters'))
+  expect(host.querySelector('.history-visit')?.textContent).toContain('Deploy')
+})
+
+it('falls back to all projects when a viewed group or project is removed', () => {
+  groupAlpha()
+  act(() => root.render(<WorkspaceOverview />))
+  act(() => useUIStore.getState().openWorkspace('g'))
+  expect(rows()).toHaveLength(2)
+  act(() => useProjectStore.setState({ groups: [] }))
+  expect(rows()).toHaveLength(3)
+  const select = host.querySelector('select')!
+  act(() => {
+    select.value = 'b'
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  expect(rows()).toHaveLength(1)
+  act(() => useProjectStore.setState(s => ({ projects: s.projects.slice(0, 1) })))
+  expect(select.value).toBe('')
+  expect(button('Docs')).toBeTruthy()
+})
+
+it('forgets every visit to locally removed sessions', () => {
+  for (const id of ['Build', 'Docs', 'Build']) useSessionHistory.getState().record(id)
+  detachSessions(new Set(['Build']))
+  expect(useSessionHistory.getState().visits.map(v => v.id)).toEqual(['Docs'])
 })
 
 it('marks the current session in the titlebar dialog and closes on selection', () => {

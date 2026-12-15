@@ -5,6 +5,7 @@ import type { WorkspaceCommand } from '../../../shared/session'
 import { useUIStore, findLeaf, findLeafBySession, clearSessionFromTree } from './useUIStore'
 import { useQuickNotesStore } from './useQuickNotesStore'
 import { useQuickNotesDraftStore } from './useQuickNotesDraftStore'
+import { useSessionHistory } from './useSessionHistory'
 import { disposeTerminal } from '../components/TerminalView'
 import { getApi } from '../api/client'
 import { useToastStore } from './useToastStore'
@@ -37,6 +38,7 @@ interface SessionState {
 // update as well.
 export function detachSessions(removed: Set<string>) {
   if (!removed.size) return
+  useSessionHistory.getState().forget(removed)
   const notes = useQuickNotesStore.getState()
   const panels = new Set(removed)
   for (const id of removed) {
