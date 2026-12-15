@@ -73,7 +73,7 @@ function getNavigableIds(): string[] {
   const { agents, groups } = getFeatures().standaloneAgents
     ? useAgentStore.getState()
     : { agents: [], groups: [] }
-  const { projects } = useProjectStore.getState()
+  const { projects, groups: projectGroups } = useProjectStore.getState()
   const { sessions } = useSessionStore.getState()
   const { searchQuery, expandedGroups } = useUIStore.getState()
 
@@ -81,8 +81,8 @@ function getNavigableIds(): string[] {
   const ids: string[] = []
 
   if (query) {
-    return searchWorkspace(query, projects, sessions, agents)
-      .filter(item => item.type !== 'project' && item.status !== 'archived')
+    return searchWorkspace(query, projects, sessions, agents, projectGroups, groups)
+      .filter(item => (item.type === 'session' || item.type === 'agent') && item.status !== 'archived')
       .map(item => item.id)
   }
 

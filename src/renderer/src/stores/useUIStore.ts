@@ -44,6 +44,10 @@ export const AGENT_PANE_MIN = 120
 export const AGENT_PANE_DEFAULT = 240
 
 interface UIState {
+  workspaceTarget: { groupId?: string } | null
+  openWorkspace: (groupId?: string) => void
+  closeWorkspace: () => void
+
   activeDialog: DialogType
   dialogTargetId: string | null
   dialogClosing: boolean
@@ -282,6 +286,9 @@ let dialogCloseTimer: ReturnType<typeof setTimeout> | undefined
 export const useUIStore = create<UIState>()(
   persist(
     (set, get) => ({
+      workspaceTarget: null,
+      openWorkspace: (groupId) => set({ workspaceTarget: { groupId }, searchOpen: false, searchQuery: '' }),
+      closeWorkspace: () => set({ workspaceTarget: null }),
       activeDialog: null,
       dialogTargetId: null,
       dialogClosing: false,

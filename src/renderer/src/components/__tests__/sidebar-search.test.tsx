@@ -48,7 +48,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.clearAllMocks()
   useUIStore.setState({ ...useUIStore.getInitialState() })
-  useProjectStore.setState({ projects: [{ id: 'p', name: 'Library', path: '/tmp/library', group_id: 'g' }] })
+  useProjectStore.setState({ projects: [{ id: 'p', name: 'Library', path: '/tmp/library', group_id: 'g' }], groups: [] })
   useSessionStore.setState({ activeSessionId: null, deleteSession: mocks.deleteSession, sessions: [
     { id: 'a', name: 'Alpha', branch: 'fix/watch', provider: 'codex', model: 'astra', project_id: 'p', status: 'active' },
     { id: 'b', name: 'Beta', branch: 'fix/other', project_id: 'p', status: 'idle' },
@@ -132,6 +132,33 @@ describe('workspace switcher', () => {
   const options = () => Array.from(host.querySelectorAll<HTMLElement>('[role=option]'))
   const enter = async () => act(async () => {
     input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))
+  })
+
+  it('opens a matching group without activating, expanding or launching its sessions', async () => {
+    act(() => useProjectStore.setState({ groups: [{ id: 'g', name: 'Client work', sort_order: 0 }] }))
+    search('CLIENT work')
+    expect(options()[0].textContent).toContain('Open in Workspace')
+    expect(options().at(-1)?.textContent).toContain('archived')
+    expect(host.textContent).not.toContain('Deleted')
+    await enter()
+    expect(useUIStore.getState().workspaceTarget).toEqual({ groupId: 'g' })
+    expect(useUIStore.getState().expandedGroups.size).toBe(0)
+    expect(useUIStore.getState().searchOpen).toBe(false)
+    expect(useSessionStore.getState().activeSessionId).toBeNull()
+    expect(api.assign).not.toHaveBeenCalled()
+  })
+
+  it('combines group terms with project, branch and provider, following renames and moves', () => {
+    act(() => useProjectStore.setState({ groups: [{ id: 'g', name: 'Client work', sort_order: 0 }] }))
+    search('client library CODex watch')
+    expect(options()).toHaveLength(1)
+    expect(options()[0].textContent).toContain('Client work')
+    act(() => useProjectStore.setState({ groups: [{ id: 'g', name: 'External', sort_order: 0 }] }))
+    expect(options()).toHaveLength(0)
+    search('external beta')
+    expect(options()).toHaveLength(1)
+    act(() => useProjectStore.setState({ projects: [{ id: 'p', name: 'Library', path: '/tmp/library' }] }))
+    expect(options()).toHaveLength(0)
   })
 
   it('finds a specific session across fields without showing siblings or deleted sessions', () => {

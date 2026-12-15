@@ -8,7 +8,7 @@ import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useToastStore } from '../stores/useToastStore'
 import {
-  PlusIcon, FolderPlusIcon, GroupIcon, CopyIcon, TrashIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon, BalanceLayoutIcon,
+  PlusIcon, FolderPlusIcon, GroupIcon, WorkspaceIcon, CopyIcon, TrashIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon, BalanceLayoutIcon,
   RefreshIcon, UploadIcon, ExternalLinkIcon, ArchiveIcon, RotateCcwIcon, EditIcon, PlayIcon, StopIcon, TerminalIcon, MergeIcon, NotesIcon, SmartphoneIcon, FolderIcon, SettingsIcon, MaximizeIcon
 } from './icons'
 import { useQuickNotesStore } from '../stores/useQuickNotesStore'
@@ -391,6 +391,7 @@ export function ContextMenu() {
     ]
   } else if (contextMenu.type === 'project-group') {
     items = [
+      { label: 'Open in Workspace', icon: <WorkspaceIcon className={iconClass} />, action: () => useUIStore.getState().openWorkspace(contextMenu.targetId) },
       { label: 'Rename Group', icon: <EditIcon className={iconClass} />, action: () => setRenamingId(contextMenu.targetId) },
       { type: 'separator' },
       { label: 'Delete Group', icon: <TrashIcon className={iconClass} />, danger: true, action: async () => {

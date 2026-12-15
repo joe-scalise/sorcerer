@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from 'react'
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useResumeChecks } from '../stores/useResumeChecks'
 import { searchWorkspace } from '../utils/workspaceSearch'
@@ -29,15 +29,16 @@ const dateLabel = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'num
 const filters = ['All', 'Review', 'Running', 'Idle', 'Archived'] as const
 
 export const WorkspaceButton = memo(function WorkspaceButton() {
-  const [open, setOpen] = useState(false)
+  const target = useUIStore(s => s.workspaceTarget)
+  const close = useUIStore(s => s.closeWorkspace)
   const checks = useResumeChecks()
   const review = useSessionStore(s => s.sessions.filter(item => !item.agentId && reviewReason(item, checks)).length)
   return <>
-    <button className="workspace-trigger" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <button className="workspace-trigger" aria-haspopup="dialog" onClick={() => useUIStore.getState().openWorkspace()}>
       <WorkspaceIcon className="workspace-mark" aria-hidden="true" /> Workspace {review > 0 && <span>{review} to review</span>}
     </button>
-    {open && createPortal(<Dialog open title="Workspace" onClose={() => setOpen(false)}>
-      <WorkspaceOverview dismiss={() => setOpen(false)} />
+    {target && createPortal(<Dialog open title="Workspace" onClose={close}>
+      <WorkspaceOverview dismiss={close} />
     </Dialog>, document.body)}
   </>
 })
@@ -53,6 +54,8 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
     </svg>
   </button>
   const projects = useProjectStore(s => s.projects)
+  const groups = useProjectStore(s => s.groups)
+  const target = useUIStore(s => s.workspaceTarget)
   const sessions = useSessionStore(s => s.sessions)
   const current = useSessionStore(s => s.activeSessionId)
   const checks = useResumeChecks()
@@ -70,8 +73,21 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
     setManaged(null)
     trigger.current?.focus()
   }
-  const [project, setProject] = useState('')
+  const scopePicker = useRef<HTMLSelectElement>(null)
+  const [scope, setScope] = useState(() => target?.groupId ? 'group:' + target.groupId : '')
   const [pair, setPair] = useState<string[] | null>(null)
+  // When the overview is already on screen, consume the request in place.
+  // The titlebar dialog instead owns it until it closes.
+  useLayoutEffect(() => {
+    if (!target || dismiss) return
+    setScope(target.groupId ? 'group:' + target.groupId : '')
+    setQuery('')
+    setManaged(null)
+    setPair(null)
+    setView('All')
+    useUIStore.getState().closeWorkspace()
+    scopePicker.current?.focus()
+  }, [target, dismiss])
   const projectById = useMemo(() => new Map(projects.map(p => [p.id, p])), [projects])
   const withTerminals = useMemo(() => new Set(sessions.filter(s => s.status !== 'deleted').map(s => s.parent_session_id)), [sessions])
   const archived = useMemo(() => sessions.filter(s => !s.agentId && s.status === 'archived')
@@ -79,11 +95,14 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
   const inventory = useMemo(() => sessions
     .filter(s => !s.agentId && (s.status === 'active' || s.status === 'idle'))
     .sort((a, b) => Number(!!reviewReason(b, checks)) - Number(!!reviewReason(a, checks)) || eventTime(b) - eventTime(a)), [sessions, checks])
-  const scope = projectById.has(project) ? project : ''
+  const groupId = scope.startsWith('group:') ? scope.slice(6) : null
+  const groupProjects = groupId ? projects.filter(p => p.group_id === groupId) : null
+  const emptyGroup = groupProjects?.length === 0
   const matches = useMemo(() => query.trim()
-    ? new Set(searchWorkspace(query, projects, sessions, []).filter(m => m.type === 'session').map(m => m.id))
-    : null, [query, projects, sessions])
-  const inScope = (s: Session) => (!scope || s.project_id === scope) && (!matches || matches.has(s.id))
+    ? new Set(searchWorkspace(query, projects, sessions, [], groups).filter(m => m.type === 'session').map(m => m.id))
+    : null, [query, projects, sessions, groups])
+  const inScope = (s: Session) => (!scope || (groupId ? projectById.get(s.project_id)?.group_id === groupId : s.project_id === scope))
+    && (!matches || matches.has(s.id))
   const scoped = inventory.filter(inScope)
   const views = {
     All: scoped,
@@ -99,7 +118,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
   const canPair = !split && inventory.filter(s => !popped.has(s.id)).length >= 2
   const start = () => {
     dismiss?.()
-    if (projects.length) openDialog('new-session', scope || undefined)
+    if (projects.length) openDialog('new-session', groupProjects?.length === 1 ? groupProjects[0].id : scope || undefined)
     else openDialog('add-project')
   }
   const openPair = () => {
@@ -109,7 +128,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
     useUIStore.getState().splitRight(selected[1])
   }
 
-  if (!inventory.length && !archived.length) return <section className="workspace-start">
+  if (!inventory.length && !archived.length && !scope && !target?.groupId) return <section className="workspace-start">
     <div className="workspace-start-heading"><WorkspaceIcon className="workspace-mark" aria-hidden="true" />{close}</div>
     <h1>{projects.length ? 'Start a session' : 'Set up your workspace'}</h1>
     <p>{projects.length ? 'Choose a project and a provider, or bring an existing conversation into Sorcerer.' : 'Add a project folder to run coding sessions and compare their work side by side.'}</p>
@@ -130,9 +149,14 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
         {close}
       </header>}
       <div className="workspace-controls">
-        <select aria-label="Filter by project" value={scope} onChange={e => { setManaged(null); setProject(e.target.value) }}>
+        <select ref={scopePicker} aria-label="Filter by project or group" value={scope} onChange={e => { setManaged(null); setScope(e.target.value) }}>
           <option value="">All projects</option>
-          {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          {groups.length > 0 && <optgroup label="Groups">
+            {groups.map(g => <option key={g.id} value={'group:' + g.id}>{g.name}</option>)}
+          </optgroup>}
+          <optgroup label="Projects">
+            {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </optgroup>
         </select>
         <label className="workspace-filter">
           <SearchIcon />
@@ -147,7 +171,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
         </button>}
         {pairing
           ? <button className="workspace-action" disabled={selected.length !== 2} onClick={openPair}>Open split ({selected.length}/2)</button>
-          : <button className="workspace-action" onClick={start}><PlusIcon />New session</button>}
+          : <button className="workspace-action" disabled={emptyGroup} onClick={start}><PlusIcon />New session</button>}
       </div>
       {pairing && <div className="workspace-hint" role="status">
         {selected.length ? selected.map((id, i) => {
@@ -168,10 +192,11 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
         {filter === 'Review' && views.Review.length > 0 && <p className="workspace-hint">Open a session to review its exit or resume warning. Use the actions menu to archive or delete it.</p>}
         {filter === 'Archived' && views.Archived.length > 0 && <p className="workspace-hint">Choose a session to restore it to Idle or delete it.</p>}
         {views[filter].length === 0 && <p className="workspace-hint" role="status">
-          {filter === 'Review' && !query ? 'No nonzero exits or known resume warnings.'
+          {emptyGroup ? 'No projects in this group. Drag a project onto the group heading in the sidebar.'
+            : filter === 'Review' && !query ? 'No nonzero exits or known resume warnings.'
             : !inventory.length && filter === 'All' && !query && !scope ? 'Your sessions are in Archived. Restore one or start a new session.'
               : 'No sessions match this view.'}
-          {(scope || query) && <button onClick={() => { setProject(''); setQuery(''); setManaged(null) }}>Clear filters</button>}
+          {(scope || query) && <button onClick={() => { setScope(''); setQuery(''); setManaged(null); setView('All') }}>Clear filters</button>}
         </p>}
         {views[filter].map(s => {
           const reason = reviewReason(s, checks)

@@ -28,7 +28,7 @@ beforeEach(() => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
   vi.clearAllMocks()
   useSessionStore.setState({ manageSession: vi.fn(async () => {}), pendingActions: {} })
-  useProjectStore.setState({ projects: [{ id: 'a', name: 'Alpha', path: '/alpha' }, { id: 'b', name: 'Beta', path: '/beta' }] })
+  useProjectStore.setState({ groups: [], projects: [{ id: 'a', name: 'Alpha', path: '/alpha' }, { id: 'b', name: 'Beta', path: '/beta' }] })
   useSessionStore.setState({ sessions: [
     item('Build', { status: 'active', last_exit_code: 1, model: 'model-a' }),
     item('Deploy', { project_id: 'b', last_exit_code: 3 }),
@@ -36,7 +36,7 @@ beforeEach(() => {
     item('Old', { status: 'archived' }), item('Gone', { status: 'deleted' })
   ], activeSessionId: null })
   useResumeChecks.setState({}, true)
-  useUIStore.setState({ splitRoot: null, focusedPanelId: null, activeDialog: null, poppedOutSessionIds: new Set(), sidebarCollapsed: false, sidebarHidden: false })
+  useUIStore.setState({ workspaceTarget: null, splitRoot: null, focusedPanelId: null, activeDialog: null, poppedOutSessionIds: new Set(), sidebarCollapsed: false, sidebarHidden: false })
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
@@ -253,6 +253,70 @@ it('excludes popped out sessions from pairing and preserves existing split layou
   act(() => useUIStore.getState().splitRight('Build'))
   expect(button('Pair sessions')).toBeUndefined()
   expect(button('Open split')).toBeUndefined()
+})
+
+function groupAlpha() {
+  useProjectStore.setState({
+    projects: [{ id: 'a', name: 'Alpha', path: '/alpha', group_id: 'g' }, { id: 'b', name: 'Beta', path: '/beta' }],
+    groups: [{ id: 'g', name: 'Client work', sort_order: 0 }, { id: 'empty', name: 'Other work', sort_order: 1 }]
+  })
+}
+
+it('scopes Workspace to a group, including the filter counts, archived results and new session target', () => {
+  groupAlpha()
+  act(() => root.render(<WorkspaceButton />))
+  act(() => useUIStore.getState().openWorkspace('g'))
+  const select = document.querySelector('select')!
+  expect(select.selectedOptions[0].textContent).toBe('Client work')
+  expect(rows()).toHaveLength(2)
+  expect(button('Review').textContent).toContain('1')
+  expect(button('Deploy')).toBeUndefined()
+  click(button('Archived'))
+  expect(rows()).toHaveLength(1)
+  expect(rows()[0].textContent).toContain('Old')
+  expect(activateSession).not.toHaveBeenCalled()
+  click(button('New session'))
+  expect(useUIStore.getState()).toMatchObject({ activeDialog: 'new-session', dialogTargetId: 'a', workspaceTarget: null })
+})
+
+it('passes a multi-project group to the new session picker without guessing a project', () => {
+  groupAlpha()
+  useProjectStore.setState(s => ({ projects: s.projects.map(p => ({ ...p, group_id: 'g' })) }))
+  act(() => root.render(<WorkspaceButton />))
+  act(() => useUIStore.getState().openWorkspace('g'))
+  click(button('New session'))
+  expect(useUIStore.getState()).toMatchObject({ activeDialog: 'new-session', dialogTargetId: 'group:g' })
+})
+
+it('changes an already visible Workspace in place and resets stale filters, without expanding a group', () => {
+  groupAlpha()
+  act(() => root.render(<WorkspaceOverview />))
+  click(button('Running'))
+  act(() => useUIStore.getState().openWorkspace('g'))
+  expect(document.querySelector('[role=dialog]')).toBeNull()
+  expect(useUIStore.getState().workspaceTarget).toBeNull()
+  expect(rows()).toHaveLength(2)
+  expect(document.activeElement).toBe(host.querySelector('select'))
+  act(() => useUIStore.getState().openWorkspace('empty'))
+  expect(rows()).toHaveLength(0)
+  expect(host.textContent).toContain('No projects in this group')
+  expect(useUIStore.getState().expandedGroups.size).toBe(0)
+  expect(activateSession).not.toHaveBeenCalled()
+  click(button('Clear filters'))
+  expect(rows()).toHaveLength(3)
+})
+
+it('filters by group name and keeps direct project filtering available', () => {
+  groupAlpha()
+  act(() => root.render(<WorkspaceOverview />))
+  const input = host.querySelector('input[type=search]')!
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'client alpha')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect(rows()).toHaveLength(2)
+  expect(button('Deploy')).toBeUndefined()
+  expect(host.querySelector('option[value="b"]')?.textContent).toBe('Beta')
 })
 
 it('marks the current session in the titlebar dialog and closes on selection', () => {
