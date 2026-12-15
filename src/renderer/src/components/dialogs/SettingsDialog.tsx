@@ -1262,6 +1262,7 @@ function KeybindingsTab() {
 
 function AppearanceTab() {
   const [themeId, setThemeId] = useSetting('theme', 'default')
+  const { groupShadows, setGroupShadows } = useUIStore()
   const { emptyAnimation, particlesEnabled, particleIntensity } = useAnimationSettings()
   const themes = Object.values(THEMES)
 
@@ -1295,6 +1296,10 @@ function AppearanceTab() {
         ))}
       </div>
 
+      <SectionTitle>Sidebar</SectionTitle>
+      <SettingRow label="Group shadows" description="Add a subtle background and shadow to group headings">
+        <Toggle checked={groupShadows} onChange={setGroupShadows} label="Group shadows" />
+      </SettingRow>
       <SectionTitle>Animation</SectionTitle>
       <SettingRow label="Empty window" description="Shown when you close Workspace with no session selected">
         <DialogSelect ariaLabel="Empty window animation" value={emptyAnimation} style={{ width: 152 }}

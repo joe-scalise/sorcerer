@@ -90,6 +90,22 @@ it('toggles all project groups and folders, including archives, without changing
   }
 })
 
+it('starts with text-only group headings and saves the optional shadow from Appearance', async () => {
+  useUIStore.getState().openDialog('settings')
+  await act(async () => root.render(<SettingsDialog />))
+  const tab = [...host.querySelectorAll<HTMLButtonElement>('.settings-nav-item')]
+    .find(button => button.textContent === 'Appearance')!
+  await act(async () => tab.click())
+  const toggle = host.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Group shadows"]')
+  expect(toggle?.getAttribute('aria-checked')).toBe('false')
+  const saved = () => JSON.parse(localStorage.getItem('sorcerer-ui-store')!).state
+  act(() => toggle!.click())
+  expect(toggle?.getAttribute('aria-checked')).toBe('true')
+  expect(saved().groupShadows).toBe(true)
+  act(() => toggle!.click())
+  expect(saved().groupShadows).toBe(false)
+})
+
 describe('contextual creation', () => {
   it('starts a session in the chosen folder, and keeps group and project actions separate', () => {
     act(() => root.render(<ProjectTree />))
