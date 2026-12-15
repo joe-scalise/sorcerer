@@ -9,7 +9,8 @@ import { detachSessions, useSessionStore } from '../../stores/useSessionStore'
 import { useUIStore, getAllSessionIds } from '../../stores/useUIStore'
 import { shareResumeChecks, useResumeChecks } from '../../stores/useResumeChecks'
 import { useSessionHistory } from '../../stores/useSessionHistory'
-import type { Session } from '../../types'
+import type { Session, SessionResumeHealth } from '../../types'
+import * as client from '../../api/client'
 
 vi.mock('../TerminalView', () => ({ disposeTerminal: vi.fn(), focusTerminal: vi.fn() }))
 vi.mock('../../utils/activateSession', () => ({ activateSession: vi.fn() }))
@@ -47,6 +48,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount())
   host.remove()
+  vi.restoreAllMocks()
   useSessionStore.setState({ manageSession: useSessionStore.getInitialState().manageSession })
 })
 
@@ -319,6 +321,115 @@ it('filters by group name and keeps direct project filtering available', () => {
   expect(rows()).toHaveLength(2)
   expect(button('Deploy')).toBeUndefined()
   expect(host.querySelector('option[value="b"]')?.textContent).toBe('Beta')
+})
+
+const verified: SessionResumeHealth = { canResume: true, level: 'ok', workspace: 'verified', reason: null, guidance: [] }
+const warning: SessionResumeHealth = { canResume: false, level: 'warning', reason: 'Inspect session', guidance: [] }
+function groupChecks() {
+  const resumeHealthBatch = vi.fn<ReturnType<typeof client.getApi>['session']['resumeHealthBatch']>()
+  vi.spyOn(client, 'getApi').mockReturnValue({ session: { resumeHealthBatch } } as unknown as ReturnType<typeof client.getApi>)
+  return resumeHealthBatch
+}
+
+it('puts the last visited session first within the group and drops visit times on clear', async () => {
+  groupAlpha()
+  const check = groupChecks().mockResolvedValue([verified])
+  const history = useSessionHistory.getState()
+  history.record('Docs')
+  history.record('Deploy')
+  history.record('Build')
+  act(() => root.render(<WorkspaceOverview />))
+  expect(rows()[0].textContent).toContain('Deploy')
+  await act(async () => useUIStore.getState().openWorkspace('g'))
+  expect(rows()[0].textContent).toContain('Build')
+  expect(rows()[1].textContent).toContain('Visited')
+  act(() => history.clear())
+  expect(host.textContent).not.toContain('Visited')
+  expect(rows()[0].textContent).toContain('Docs')
+  expect(check).toHaveBeenCalledTimes(1)
+})
+
+it('checks just the chosen group on demand, with no launch or recheck for tab changes', async () => {
+  groupAlpha()
+  const check = groupChecks().mockResolvedValue([verified, { ...warning, workspace: 'branch', currentBranch: 'main' },
+    { ...warning, restartOnly: true }, { ...warning, workspace: 'conversation' }, { ...warning, workspace: 'directory' }])
+  useSessionStore.setState(s => ({ sessions: [...s.sessions, item('Branch'), item('Gemini', { provider: 'gemini' }),
+    item('Unknown'), item('Moved'), item('Shell', { type: 'quick-terminal' }), item('Agent', { agentId: 'agent' })] }))
+  useSessionHistory.getState().record('Branch')
+  act(() => root.render(<WorkspaceOverview />))
+  expect(check).not.toHaveBeenCalled()
+  await act(async () => useUIStore.getState().openWorkspace('g'))
+  expect(check).toHaveBeenCalledExactlyOnceWith(['Docs', 'Branch', 'Gemini', 'Unknown', 'Moved'], 'workspace')
+  expect(button('Build').textContent).toContain('Focus')
+  expect(button('Docs').textContent).toContain('Resume available')
+  expect(button('Branch').textContent).toContain('Check branch')
+  expect(button('Branch').textContent).toContain('main')
+  expect(button('Gemini').textContent).toContain('New session only')
+  expect(button('Unknown').textContent).toContain('Check conversation')
+  expect(button('Moved').textContent).toContain('Check folder')
+  click(button('Review'))
+  expect(rows()).toHaveLength(3)
+  click(button('History'))
+  expect(selector('.history-visit').textContent).toContain('Check branch')
+  expect(selector('.history-visit').textContent).toContain('feature → main')
+  expect(selector('.history-visit').title).toContain('Inspect session')
+  expect(selector('.history-visit').dataset.review).toBe('true')
+  expect(check).toHaveBeenCalledTimes(1)
+  expect(activateSession).not.toHaveBeenCalled()
+  click(selector('.history-visit'))
+  expect(activateSession).toHaveBeenCalledExactlyOnceWith('Branch')
+})
+
+it('ignores stale group checks, handles legacy hosts conservatively and supports a manual refresh', async () => {
+  groupAlpha()
+  let finish!: (results: SessionResumeHealth[]) => void
+  const first = new Promise<SessionResumeHealth[]>(resolve => { finish = resolve })
+  const check = groupChecks().mockReturnValueOnce(first)
+    .mockResolvedValueOnce([{ ...verified, workspace: undefined }])
+    .mockResolvedValueOnce([verified]).mockRejectedValueOnce(new Error('offline'))
+  act(() => root.render(<WorkspaceOverview />))
+  await act(async () => useUIStore.getState().openWorkspace('g'))
+  expect(host.textContent).toContain('Checking')
+  await act(async () => useSessionStore.getState().updateSessionInStore('Docs', { provider_session_id: 'changed', resume_status: 'ready' }))
+  await act(async () => finish([verified]))
+  expect(host.textContent).not.toContain('Resume available')
+  await act(async () => button('Check again').click())
+  expect(host.textContent).toContain('Resume available')
+  await act(async () => button('Check again').click())
+  expect(host.textContent).not.toContain('Resume available')
+  expect(host.textContent).toContain('Check resume')
+  expect(check).toHaveBeenCalledTimes(4)
+})
+
+it('does not associate a partial group response with the wrong conversation', async () => {
+  groupAlpha()
+  groupChecks().mockResolvedValue([verified])
+  useSessionStore.setState({ sessions: [item('First'), item('Second')] })
+  act(() => root.render(<WorkspaceOverview />))
+  await act(async () => useUIStore.getState().openWorkspace('g'))
+  expect(host.textContent).not.toContain('Resume available')
+  expect(button('Review').textContent).toContain('2')
+})
+
+it('stops requesting further batches after leaving a group and keeps the exit warning for a verified conversation', async () => {
+  groupAlpha()
+  let finish!: (checks: SessionResumeHealth[]) => void
+  const first = new Promise<SessionResumeHealth[]>(resolve => { finish = resolve })
+  const check = groupChecks().mockReturnValueOnce(first)
+  useSessionStore.setState({ sessions: Array.from({ length: 150 }, (_, i) => item('Job ' + i)) })
+  act(() => root.render(<WorkspaceOverview />))
+  await act(async () => useUIStore.getState().openWorkspace('g'))
+  const ids = check.mock.calls[0][0]
+  expect(ids.length).toBeLessThan(150)
+  await act(async () => useUIStore.getState().openWorkspace('empty'))
+  await act(async () => finish(ids.map(() => verified)))
+  expect(check).toHaveBeenCalledTimes(1)
+  check.mockResolvedValueOnce([verified])
+  await act(async () => useSessionStore.setState({ sessions: [item('Failed', { last_exit_code: 7 })] }))
+  await act(async () => useUIStore.getState().openWorkspace('g'))
+  click(button('Review'))
+  expect(button('Failed').textContent).toContain('Exit 7')
+  expect(button('Failed').textContent).toContain('Resume available')
 })
 
 it('draws real returns, shows gaps when scoped, and opens an existing session without a restart', () => {

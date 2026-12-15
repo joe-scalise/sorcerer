@@ -1,9 +1,11 @@
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useResumeChecks } from '../stores/useResumeChecks'
+import { groupSessionStatus, useGroupResumeChecks } from '../hooks/useGroupResumeChecks'
 import { searchWorkspace } from '../utils/workspaceSearch'
 import { useProjectStore } from '../stores/useProjectStore'
 import { useSessionStore } from '../stores/useSessionStore'
+import { useSessionHistory } from '../stores/useSessionHistory'
 import { getAllSessionIds, useUIStore } from '../stores/useUIStore'
 import { activateSession } from '../utils/activateSession'
 import type { Session } from '../types'
@@ -99,6 +101,15 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
   const groupId = selection.startsWith('group:') ? groups.find(g => g.id === selection.slice(6))?.id : null
   const scope = groupId || projectById.has(selection) ? selection : ''
   const groupProjects = groupId ? projects.filter(p => p.group_id === groupId) : null
+  const groupChecks = useGroupResumeChecks(groupId, projectById, sessions)
+  const visits = useSessionHistory(s => groupId ? s.visits : null)
+  const recent = useMemo(() => {
+    const latest = new Map<string, { rank: number; at: number }>()
+    for (const visit of visits ?? []) {
+      if (!latest.has(visit.id)) latest.set(visit.id, { rank: latest.size, at: visit.at })
+    }
+    return latest
+  }, [visits])
   const emptyGroup = groupProjects?.length === 0
   const matches = useMemo(() => query.trim()
     ? new Set(searchWorkspace(query, projects, sessions, [], groups).filter(m => m.type === 'session').map(m => m.id))
@@ -106,14 +117,32 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
   const inScope = (s: Session) => (!scope || (groupId ? projectById.get(s.project_id)?.group_id === groupId : s.project_id === scope))
     && (!matches || matches.has(s.id))
   const scoped = inventory.filter(inScope)
+  // Keep the existing order for unvisited sessions. Equal timestamps are common during fast switching.
+  if (recent.size) scoped.sort((a, b) => (recent.get(a.id)?.rank ?? recent.size) - (recent.get(b.id)?.rank ?? recent.size))
+  const panels = new Set(split ? getAllSessionIds(split) : [])
+  const describe = (s: Session) => {
+    const check = groupChecks.results?.get(s.id)
+    const group = groupId ? groupSessionStatus(s, check) : null
+    const reason = reviewReason(s, checks)
+    const running = s.status === 'active'
+    const location = popped.has(s.id) ? 'Popout' : panels.has(s.id) ? 'In split' : ''
+    const label = group?.label || reason || (running ? 'Running' : s.status === 'archived' ? 'Archived' : 'Idle')
+    return {
+      label, location,
+      detail: group && !running && s.last_exit_code ? reason : location || (group && running ? 'Running' : ''),
+      historyLabel: group || reason ? label : location || label,
+      review: group && check !== undefined ? group.review || !!s.last_exit_code : !!reason,
+      hint: group ? check?.reason : checks[s.project_id]?.[s.id]?.reason || s.resume_reason,
+      currentBranch: check?.currentBranch
+    }
+  }
   const views = {
     All: scoped,
-    Review: scoped.filter(s => reviewReason(s, checks)),
+    Review: scoped.filter(s => describe(s).review),
     Running: scoped.filter(s => s.status === 'active'),
     Idle: scoped.filter(s => s.status === 'idle'),
     Archived: archived.filter(inScope)
   }
-  const panels = new Set(split ? getAllSessionIds(split) : [])
   const selected = pair?.filter(id => !popped.has(id) && inventory.some(s => s.id === id)) ?? []
   const pairing = !split && pair !== null
   const filter = view === 'Archived' && (!archived.length || pairing) ? 'All' : view
@@ -145,7 +174,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
     </div>
   </section>
 
-  return <section aria-label="Project sessions" className="workspace">
+  return <section aria-label="Project sessions" className="workspace" data-group={groupId || undefined}>
     <div className="workspace-inner">
       {!dismiss && <header className="workspace-heading">
         <WorkspaceIcon className="workspace-mark" aria-hidden="true" /><h1>Workspace</h1>
@@ -199,12 +228,16 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
           <ClockIcon aria-hidden="true" />History
         </button>}
       </div>
+      {!!groupChecks.count && !pairing && filter !== 'Archived' && filter !== 'History' && <div className="workspace-checks">
+        <span role="status">{groupChecks.pending ? 'Checking saved conversations and branches…' : 'Select a session to inspect it or focus a running CLI.'}</span>
+        <button className="workspace-action" disabled={groupChecks.pending} onClick={groupChecks.refresh}>Check again</button>
+      </div>}
       {filter === 'History' ? <WorkspaceHistory inventory={inventory} projects={projectById}
         matches={inScope} clearFilters={clearFilters} open={openSession}
-        status={s => reviewReason(s, checks) || (popped.has(s.id) ? 'Popout' : panels.has(s.id) ? 'In split' : s.status === 'active' ? 'Running' : 'Idle')} />
+        status={describe} />
       : <div className="workspace-rows" key={scope + filter + query}>
-        {filter === 'Review' && views.Review.length > 0 && <p className="workspace-hint">Open a session to review its exit or resume warning. Use the actions menu to archive or delete it.</p>}
-        {filter === 'Archived' && views.Archived.length > 0 && <p className="workspace-hint">Choose a session to restore it to Idle or delete it.</p>}
+        {filter === 'Review' && views.Review.length > 0 && <p className="workspace-hint">Open a session to check its exit or warning. Use its menu to archive it or remove it from Sorcerer.</p>}
+        {filter === 'Archived' && views.Archived.length > 0 && <p className="workspace-hint">Choose a session to restore it to Idle or remove it from Sorcerer.</p>}
         {views[filter].length === 0 && <p className="workspace-hint" role="status">
           {emptyGroup ? 'No projects in this group. Drag a project onto the group heading in the sidebar.'
             : filter === 'Review' && !query ? 'No nonzero exits or known resume warnings.'
@@ -213,7 +246,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
           {(scope || query) && <button onClick={() => { clearFilters(); setView('All') }}>Clear filters</button>}
         </p>}
         {views[filter].map(s => {
-          const reason = reviewReason(s, checks)
+          const { label, detail, location, review: warning, currentBranch, hint } = describe(s)
           const owner = projectById.get(s.project_id)
           const projectName = owner?.name || 'Project'
           const isArchived = s.status === 'archived'
@@ -221,8 +254,8 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
           const provider = s.type === 'quick-terminal' ? 'Terminal' : s.provider === 'opencode' ? 'OpenCode' : s.provider || 'Claude'
           const picked = selected.indexOf(s.id)
           const stamp = eventTime(s)
-          const time = stamp ? dateLabel.format(stamp * 1000) : ''
-          const location = popped.has(s.id) ? 'Popout' : panels.has(s.id) ? 'In split' : ''
+          const visited = !isArchived && recent.get(s.id)?.at
+          const time = visited ? 'Visited ' + dateLabel.format(visited) : stamp ? dateLabel.format(stamp * 1000) : ''
           const noteId = 'quicknotes:session:' + s.id
           const canManage = owner && !pairing && !running && !location && !pending[s.id] &&
             !panels.has(noteId) && !popped.has(noteId) && current !== noteId
@@ -232,9 +265,9 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
             setManaged(expanded ? null : s)
           }
           return <div key={s.id} className="workspace-entry">
-            <button className="workspace-row" data-state={reason ? 'review' : running ? 'running' : isArchived ? 'archived' : 'idle'}
+            <button className="workspace-row" data-state={warning ? 'review' : running ? 'running' : isArchived ? 'archived' : 'idle'}
               aria-current={s.id === current ? 'true' : undefined}
-              title={[projectName, s.name, s.branch, provider, s.model, checks[s.project_id]?.[s.id]?.reason || s.resume_reason].filter(Boolean).join(' · ')}
+              title={[projectName, s.name, s.branch, provider, s.model, hint].filter(Boolean).join(' · ')}
               aria-pressed={pairing ? picked >= 0 : undefined}
               disabled={pairing && (popped.has(s.id) || (picked < 0 && selected.length >= 2))}
               onClick={event => {
@@ -246,15 +279,17 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
                   openSession(s)
                 }
               }}>
-              <span className="workspace-glyph">{pairing ? (picked < 0 ? '＋' : picked ? 'R' : 'L') : reason ? <AlertTriangleIcon /> : isArchived ? <ArchiveIcon /> : <TerminalIcon />}</span>
+              <span className="workspace-glyph">{pairing ? (picked < 0 ? '＋' : picked ? 'R' : 'L') : warning ? <AlertTriangleIcon /> : isArchived ? <ArchiveIcon /> : <TerminalIcon />}</span>
               <span className="workspace-name">
                 <strong>{s.name}</strong>
-                <span>{projectName}{s.branch && <><GitBranchIcon />{s.branch}</>}</span>
+                <span className={currentBranch ? 'workspace-branch-change' : undefined}>
+                  {projectName}{s.branch && <><GitBranchIcon />{s.branch}</>}{currentBranch && ' → ' + currentBranch}
+                </span>
               </span>
               <span className="workspace-provider">{provider}<span>{s.model}</span></span>
               <span className="workspace-state">
-                <strong>{reason || (running ? 'Running' : isArchived ? 'Archived' : 'Idle')}</strong>
-                <span>{location || time}</span>
+                <strong>{label}</strong>
+                <span>{detail || time}</span>
               </span>
             </button>
             {canManage && <button className="workspace-more" aria-label={'Actions for ' + s.name}

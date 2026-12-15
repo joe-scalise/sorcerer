@@ -473,8 +473,8 @@ export function registerIPC(
     return getSessionResumeHealth(services, sessionId)
   })
 
-  ipcMain.handle('session:resume-health-batch', (_event, sessionIds: unknown) => {
-    return getSessionResumeHealthBatch(services, sessionIds)
+  ipcMain.handle('session:resume-health-batch', (_event, sessionIds: unknown, mode?: unknown) => {
+    return getSessionResumeHealthBatch(services, sessionIds, mode)
   })
 
   ipcMain.handle('session:diagnostics', (_event, sessionId: string) => {

@@ -461,9 +461,11 @@ export function canRecoverSessionByCwd(db: DatabaseService, session: any): boole
 // always rechecks the current session and its siblings before launching.
 export async function getSessionResumeHealthBatch(
   services: Pick<HandlerServices, 'db' | 'pty'>,
-  ids: unknown
+  ids: unknown,
+  mode?: unknown
 ): Promise<Array<SessionResumeHealth | null>> {
-  if (!Array.isArray(ids) || !ids.length || ids.length > MAX_RESUME_HEALTH_BATCH ||
+  if ((mode != null && mode !== 'workspace') ||
+      !Array.isArray(ids) || !ids.length || ids.length > MAX_RESUME_HEALTH_BATCH ||
       Array.from(ids).some(id => typeof id !== 'string' || !id.trim() || id.length > 256) ||
       new Set(ids).size !== ids.length) {
     throw new Error('Invalid resume health batch')
@@ -473,21 +475,52 @@ export async function getSessionResumeHealthBatch(
   const canRecover = (session: any) =>
     canRecoverInDirectory(occupants ??= indexSessionDirectories(services.db), session)
   const results: Array<SessionResumeHealth | null> = []
+  const workspace = mode === 'workspace' ? { branches: new Map<string, Promise<string>>() } : undefined
   // Bound concurrent provider reads and let Electron handle input between
   // groups, including when the individual checks complete synchronously.
   for (let i = 0; i < ids.length; i += 4) {
     if (i) await new Promise<void>(resolve => setImmediate(resolve))
     results.push(...await Promise.all(ids.slice(i, i + 4).map(id =>
-      getSessionResumeHealth(services, id, canRecover).catch(() => null)
+      getSessionResumeHealth(services, id, canRecover, workspace).catch(() => null)
     )))
   }
   return results
 }
 
+// A group snapshot must never discover or persist a replacement conversation.
+// The ordinary Resume command still makes its own launch-time decision.
+function unconfirmedConversation(): SessionResumeHealth {
+  return {
+    canResume: false, level: 'warning', workspace: 'conversation',
+    reason: 'Could not confirm the saved conversation in this folder.',
+    guidance: ['Check Session info or import the intended conversation before continuing.']
+  }
+}
+
+async function checkRecordedBranch(
+  cwd: string, expected: string, branches: Map<string, Promise<string>>
+): Promise<SessionResumeHealth> {
+  if (expected) {
+    const key = projectPathKey(cwd)
+    if (!branches.has(key)) branches.set(key, detectBranchForPath(cwd))
+    const currentBranch = await branches.get(key)!
+    if (currentBranch !== expected) {
+      return {
+        canResume: false, level: 'warning', workspace: 'branch', currentBranch,
+        reason: currentBranch ? `Saved on ${expected}. This checkout is now on ${currentBranch}.`
+          : `Could not verify the saved branch ${expected} in this checkout.`,
+        guidance: ['Check the branch before resuming.']
+      }
+    }
+  }
+  return { canResume: true, level: 'ok', workspace: 'verified', reason: null, guidance: [] }
+}
+
 export async function getSessionResumeHealth(
   { db, pty }: Pick<HandlerServices, 'db' | 'pty'>,
   sessionId: string,
-  canRecover = (session: any) => canRecoverSessionByCwd(db, session)
+  canRecover = (session: any) => canRecoverSessionByCwd(db, session),
+  workspace?: { branches: Map<string, Promise<string>> }
 ): Promise<SessionResumeHealth> {
   const session = db.getSession(sessionId)
   if (!session) {
@@ -500,10 +533,11 @@ export async function getSessionResumeHealth(
   }
 
   const cwd = resolveSessionWorkingDirectory(db, session, { allowProjectFallback: true })
-  if (!cwd) {
+  if (!cwd || (workspace && !(await fs.promises.stat(cwd)).isDirectory())) {
     return {
       canResume: false,
       level: 'warning',
+      ...(workspace && { workspace: 'directory' as const }),
       reason: 'The session working directory is no longer available.',
       guidance: ['Restore the project path or create a new session from the project root.']
     }
@@ -518,6 +552,7 @@ export async function getSessionResumeHealth(
   const sessionBackend = getProviderRunner(provider).sessionBackend
   if (sessionBackend) {
     const valid = sessionBackend.validate(session.provider_session_id, cwd)
+    if (workspace) return valid ? checkRecordedBranch(cwd, session.branch, workspace.branches) : unconfirmedConversation()
     return {
       canResume: valid, level: valid ? 'ok' : 'warning',
       reason: valid ? null : `${sessionBackend.label} is missing or does not match this working directory.`,
@@ -528,8 +563,10 @@ export async function getSessionResumeHealth(
   if (provider === 'claude') {
     const claudeSessionId = session.claude_session_id as string | undefined
     if (claudeSessionId && claudeSessionExists(cwd, claudeSessionId)) {
+      if (workspace) return checkRecordedBranch(cwd, session.branch, workspace.branches)
       return { canResume: true, level: 'ok', reason: null, guidance: [] }
     }
+    if (workspace) return unconfirmedConversation()
     if (!canRecover(session)) {
       return {
         canResume: false,
@@ -546,7 +583,12 @@ export async function getSessionResumeHealth(
   }
 
   if (provider === 'codex') {
+    if (workspace && !session.provider_session_id) return unconfirmedConversation()
     const resolvedThread = await resolveCodexThreadForSession({ db, pty }, sessionId)
+    if (workspace) {
+      return resolvedThread.id === session.provider_session_id
+        ? checkRecordedBranch(cwd, session.branch, workspace.branches) : unconfirmedConversation()
+    }
     if (resolvedThread.id) {
       const current = db.getSession(sessionId)
       if (current && !current.provider_session_id && !session.provider_session_id &&

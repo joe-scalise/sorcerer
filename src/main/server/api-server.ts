@@ -424,7 +424,7 @@ export class ApiServer {
       'session:restart': (sessionId: string) => restartSession(s, sessionId),
       'session:resume': (sessionId: string) => resumeSession(s, sessionId),
       'session:resume-health': (sessionId: string) => getSessionResumeHealth(s, sessionId),
-      'session:resume-health-batch': (sessionIds: unknown) => getSessionResumeHealthBatch(s, sessionIds),
+      'session:resume-health-batch': (sessionIds: unknown, mode?: unknown) => getSessionResumeHealthBatch(s, sessionIds, mode),
       'session:list-provider-subagents': (sessionId: string) => listProviderSubAgents(s, sessionId),
       'session:diagnostics': (sessionId: string) => getSessionDiagnostics(s, sessionId),
       'session:scan-imports': (projectId?: string) => scanImportableSessions(s, projectId),

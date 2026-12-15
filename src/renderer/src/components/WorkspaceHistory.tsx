@@ -45,7 +45,7 @@ interface HistoryProps {
   matches: (session: Session) => boolean
   open: (session: Session) => void
   clearFilters: () => void
-  status: (session: Session) => string
+  status: (session: Session) => { historyLabel: string; review: boolean; currentBranch?: string; hint?: string | null }
 }
 
 export function WorkspaceHistory({ inventory, projects, matches, open, clearFilters, status }: HistoryProps) {
@@ -54,7 +54,8 @@ export function WorkspaceHistory({ inventory, projects, matches, open, clearFilt
   const pauseButton = useRef<HTMLButtonElement>(null)
   const clearButton = useRef<HTMLButtonElement>(null)
   const rows = buildHistory(visits, inventory, matches)
-  const filteredOut = !rows.length && visits.some(v => inventory.some(s => s.id === v.id))
+  const availableIds = !rows.length && visits.length ? new Set(inventory.map(s => s.id)) : null
+  const filteredOut = availableIds && visits.some(v => availableIds.has(v.id))
   const pauseLabel = recording ? 'Pause history' : 'Resume history'
   const cancel = () => {
     setConfirming(false)
@@ -92,17 +93,22 @@ export function WorkspaceHistory({ inventory, projects, matches, open, clearFilt
         const provider = session.provider === 'opencode' ? 'OpenCode' : session.provider || 'Claude'
         const stamp = new Date(row.at)
         const returned = row.returnedAfter ? returnLabel(row) : ''
+        const { historyLabel, review, currentBranch, hint } = status(session)
         return <li key={i}>
-          <button className="history-visit" onClick={() => open(session)}
-            title={[fullTime.format(stamp), session.name, project, session.branch, provider, returned].filter(Boolean).join(' · ')}>
+          <button className="history-visit" data-review={review} onClick={() => open(session)}
+            title={[fullTime.format(stamp), session.name, project, session.branch, provider, returned, hint].filter(Boolean).join(' · ')}>
             <time dateTime={stamp.toISOString()}>{time.format(stamp)}<span>{date.format(stamp)}</span></time>
             {graph}
             <span className="history-label">
               <strong>{session.name}</strong>
-              <span>{project}{session.branch && <><GitBranchIcon />{session.branch}</>} · <span className="history-provider">{provider}</span></span>
+              <span className={currentBranch ? 'history-branch-change' : undefined}>
+                <span>{project}</span>
+                {session.branch && <span><GitBranchIcon />{session.branch}{currentBranch && ' → ' + currentBranch}</span>}
+                <span className="history-provider"> · {provider}</span>
+              </span>
               {returned && <span className="history-return">{returned}</span>}
             </span>
-            <span className="history-status">{status(session)}</span>
+            <span className="history-status">{historyLabel}</span>
           </button>
         </li>
       })}
