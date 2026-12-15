@@ -31,6 +31,12 @@ export interface PairedDevice {
   revokedAt: number | null
 }
 
+let nextTerminalAttachment = 0
+
+ipcRenderer.on('terminal:font-size', (_event, size: number) => {
+  window.dispatchEvent(new CustomEvent('sorcerer:fontSizeChange', { detail: size }))
+})
+
 const api = {
   project: {
     list: () => ipcRenderer.invoke('project:list'),
@@ -142,9 +148,21 @@ const api = {
       ipcRenderer.send('terminal:resize', sessionId, cols, rows)
     },
     onData: (sessionId: string, callback: (data: string) => void) => {
-      const handler = (_event: any, data: string) => callback(data)
-      ipcRenderer.on(`terminal:data:${sessionId}`, handler)
-      return () => { ipcRenderer.removeListener(`terminal:data:${sessionId}`, handler) }
+      const channel = `terminal:data:${sessionId}`
+      const attachment = ++nextTerminalAttachment
+      let ready = false
+      const handler = (_event: unknown, data: string, snapshotFor?: number) => {
+        // A fresh xterm starts at its own snapshot. Earlier live chunks are
+        // already included, and other views' snapshots must never be replayed.
+        if (snapshotFor !== undefined) {
+          if (snapshotFor !== attachment || ready) return
+          ready = true
+        }
+        if (ready && data) callback(data)
+      }
+      ipcRenderer.on(channel, handler)
+      ipcRenderer.send('terminal:attach', sessionId, attachment)
+      return () => { ipcRenderer.removeListener(channel, handler) }
     },
     onExit: (sessionId: string, callback: (exitCode: number) => void) => {
       const handler = (_event: any, exitCode: number) => callback(exitCode)

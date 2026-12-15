@@ -13,8 +13,22 @@ test('waits for a painted smoke window and rejects a persistently blank capture'
   const blank = { isEmpty: () => false, toBitmap: () => Buffer.alloc(4096, 16) }
   const painted = { ...blank, toBitmap: () => Buffer.alloc(4096, 16).fill(240, 512, 1536) }
   const frames = [{ isEmpty: () => true }, blank, painted]
-  assert.equal(await captureSmoke({ capturePage: () => frames.shift() }, 3), painted)
-  await assert.rejects(captureSmoke({ capturePage: () => blank }, 1), /remained blank/)
+  const executeJavaScript = () => true
+  assert.equal(await captureSmoke({ executeJavaScript, capturePage: () => frames.shift() }, 3), painted)
+  await assert.rejects(captureSmoke({ executeJavaScript, capturePage: () => blank }, 1), /remained blank/)
+})
+
+test('skips partially painted sidebars and bounds the wait for missing controls', async () => {
+  let ready = false
+  const painted = { isEmpty: () => false, toBitmap: () => Buffer.alloc(4096, 16).fill(240, 512, 1536) }
+  const contents = {
+    executeJavaScript: () => ready,
+    capturePage: () => { assert.ok(ready); return painted }
+  }
+  await assert.rejects(captureSmoke(contents, 1), /Sidebar controls/)
+  let checks = 0
+  contents.executeJavaScript = () => (ready = ++checks === 2)
+  assert.equal(await captureSmoke(contents, 2), painted)
 })
 
 function fixture(t) {
