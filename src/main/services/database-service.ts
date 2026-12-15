@@ -1,8 +1,10 @@
 import initSqlJs, { Database as SqlJsDatabase } from 'sql.js'
 import { v4 as uuidv4 } from 'uuid'
+import { createHash } from 'node:crypto'
 import path from 'path'
 import os from 'os'
 import fs from 'fs'
+import { projectPathKey } from './project-path'
 import { validateInboxInput, type InboxItem, type InboxCreateInput, type InboxUpdateInput } from '../../shared/inbox'
 
 export interface MobileDeviceRecord {
@@ -28,6 +30,12 @@ export interface CreateMobileDeviceInput {
   appVersion?: string | null
   scopes: string[]
   createdAt: number
+}
+
+// Remember an intentionally detached checkout without retaining the session
+// name, CLI thread ID, or the path itself in the recovery exclusion.
+function worktreeKey(folder: string): string {
+  return createHash('sha256').update(projectPathKey(folder)).digest('hex')
 }
 
 export class DatabaseService {
@@ -111,6 +119,12 @@ export class DatabaseService {
         pid INTEGER,
         created_at INTEGER NOT NULL DEFAULT (strftime('%s','now')),
         archived_at INTEGER
+      );
+    `)
+
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS detached_worktrees (
+        path_key TEXT PRIMARY KEY
       );
     `)
 
@@ -572,13 +586,15 @@ export class DatabaseService {
     return results
   }
 
-  // Cleanup needs ownership, not the saved terminal output of every session.
-  listSessionLocations(): { id: string; parent_session_id: string | null; worktree_path: string }[] {
-    if (!this.db) throw new Error('Cannot check session locations while the database is closed.')
-    const rows = this.db.exec("SELECT id, parent_session_id, worktree_path FROM sessions WHERE status != 'deleted'")
-    return (rows[0]?.values ?? []).map(([id, parent, folder]) => ({
-      id: String(id), parent_session_id: parent == null ? null : String(parent), worktree_path: String(folder ?? '')
-    }))
+  hasAttachedTerminals(sessionId: string): boolean {
+    if (!this.db) throw new Error('Cannot check attached terminals while the database is closed.')
+    const stmt = this.db.prepare("SELECT 1 FROM sessions WHERE parent_session_id = ? AND status != 'deleted' LIMIT 1")
+    try {
+      stmt.bind([sessionId])
+      return stmt.step()
+    } finally {
+      stmt.free()
+    }
   }
 
   getSession(id: string): any | undefined {
@@ -612,7 +628,7 @@ export class DatabaseService {
     resume_reason?: string | null
     provider?: string
     model?: string
-  }): any {
+  }, options?: { createdWorktree: boolean }): any {
     if (!this.db) throw new Error('Database not initialized')
     this.db.run(
       `INSERT INTO sessions (id, project_id, name, branch, worktree_path, status, type, team_name, parent_session_id, bypass_permissions, remote_control, claude_session_id, provider_session_id, started_at, provider_session_captured_at, provider_session_validated_at, provider_session_source, resume_status, resume_reason, provider, model)
@@ -624,6 +640,11 @@ export class DatabaseService {
        data.provider_session_captured_at ?? null, data.provider_session_validated_at ?? null, data.provider_session_source ?? null, data.resume_status ?? null, data.resume_reason ?? null,
        data.provider || this.getDefaultProviderFallback(), data.model || '']
     )
+    // A CLI import can register the folder as a second, direct project.
+    // Only a newly created checkout should re-enable automatic recovery.
+    if (options?.createdWorktree) {
+      this.db.run('DELETE FROM detached_worktrees WHERE path_key = ?', [worktreeKey(data.worktree_path)])
+    }
     this.save()
     return this.getSession(data.id)
   }
@@ -669,13 +690,29 @@ export class DatabaseService {
     return this.getSession(id)
   }
 
-  removeSession(id: string): void {
-    if (!this.db) return
+  isDetachedWorktree(folder: string): boolean {
+    if (!this.db) throw new Error('Cannot check detached worktrees while the database is closed.')
+    const stmt = this.db.prepare('SELECT 1 FROM detached_worktrees WHERE path_key = ?')
+    try {
+      stmt.bind([worktreeKey(folder)])
+      return stmt.step()
+    } finally {
+      stmt.free()
+    }
+  }
+
+  removeSession(id: string, detachedWorktree?: string): void {
+    if (!this.db) throw new Error('Cannot remove a session while the database is closed.')
     // A failed persistence must not leave a deletion in the live snapshot:
     // an unrelated later save could otherwise silently persist it.
     const before = this.db.export()
     this.db.run('PRAGMA foreign_keys = ON;')
     try {
+      // Save the recovery exclusion and removal of the entry and notes together.
+      if (detachedWorktree) {
+        this.db.run('INSERT OR IGNORE INTO detached_worktrees (path_key) VALUES (?)', [worktreeKey(detachedWorktree)])
+      }
+      this.db.run("DELETE FROM quick_notes WHERE parent_type = 'session' AND parent_id = ?", [id])
       this.db.run('DELETE FROM sessions WHERE id = ?', [id])
       this.save()
     } catch (error) {
@@ -1135,7 +1172,7 @@ export class DatabaseService {
   deleteQuickNote(parentId: string, parentType: string): void {
     if (!this.db) return
     this.db.run('DELETE FROM quick_notes WHERE parent_id = ? AND parent_type = ?', [parentId, parentType])
-    this.save()
+    if (this.db.exec('SELECT changes()')[0].values[0][0]) this.save()
   }
 
   listQuickNoteParents(): { parent_id: string; parent_type: string }[] {

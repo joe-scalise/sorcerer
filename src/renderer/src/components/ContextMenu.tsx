@@ -8,12 +8,13 @@ import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useToastStore } from '../stores/useToastStore'
 import {
-  PlusIcon, FolderPlusIcon, GroupIcon, CopyIcon, TrashIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon,
+  PlusIcon, FolderPlusIcon, GroupIcon, CopyIcon, TrashIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon, BalanceLayoutIcon,
   RefreshIcon, UploadIcon, ExternalLinkIcon, ArchiveIcon, RotateCcwIcon, EditIcon, PlayIcon, StopIcon, TerminalIcon, MergeIcon, NotesIcon, SmartphoneIcon, FolderIcon, SettingsIcon, MaximizeIcon
 } from './icons'
 import { useQuickNotesStore } from '../stores/useQuickNotesStore'
 import type { SessionDiagnostics, SessionResumeHealth } from '../types'
 import { canExpandPanel } from '../utils/expandPanelLayout'
+import { removeSessionLabel } from '../utils/sessionCleanup'
 
 type MenuItem =
   | { label: string; icon?: ReactNode; shortcut?: string; action: () => void; danger?: boolean; eager?: boolean; disabled?: boolean }
@@ -239,15 +240,16 @@ export function ContextMenu() {
     useSessionStore.setState({ activeSessionId: notePanelId })
   }
 
-  const { splitRoot: expansionRoot, expandPanel } = useUIStore.getState()
-  const expansionPanel = expansionRoot ? findLeafBySession(expansionRoot, contextMenu.targetId) : null
+  const { splitRoot: expansionRoot, expandPanel, balanceLayout } = useUIStore.getState()
+  const expansionPanel = expansionRoot?.type === 'split' ? findLeafBySession(expansionRoot, contextMenu.targetId) : null
   const panelExpansionItems: MenuItem[] = expansionPanel ? [
     { label: 'Expand horizontally', icon: <ExpandHorizontalIcon className={iconClass} />,
       disabled: !canExpandPanel(expansionRoot, expansionPanel.id, 'horizontal'),
       action: () => expandPanel(expansionPanel.id, 'horizontal') },
     { label: 'Expand vertically', icon: <ExpandVerticalIcon className={iconClass} />,
       disabled: !canExpandPanel(expansionRoot, expansionPanel.id, 'vertical'),
-      action: () => expandPanel(expansionPanel.id, 'vertical') }
+      action: () => expandPanel(expansionPanel.id, 'vertical') },
+    { label: 'Balance Layout', icon: <BalanceLayoutIcon className={iconClass} />, action: balanceLayout }
   ] : []
 
   let items: MenuItem[]
@@ -507,7 +509,7 @@ export function ContextMenu() {
         if (targetSession) window.sorcerer?.window.openPath(targetSession.worktree_path)
       }},
       { type: 'separator' },
-      { label: 'Delete Session', icon: <TrashIcon className={iconClass} />, danger: true, action: () => openDialog('delete-session', contextMenu.targetId) }
+      { label: removeSessionLabel + '…', icon: <TrashIcon className={iconClass} />, danger: true, action: () => openDialog('delete-session', contextMenu.targetId) }
     ]
   } else {
     const sessionDiagnosticItems: MenuItem[] = sessionDiagnostics ? [
@@ -610,7 +612,7 @@ export function ContextMenu() {
       { type: 'separator' },
       { label: 'Archive Session', icon: <ArchiveIcon className={iconClass} />, action: () => openDialog('archive-session', contextMenu.targetId) },
       { type: 'separator' },
-      { label: 'Delete Session', icon: <TrashIcon className={iconClass} />, danger: true, action: () => openDialog('delete-session', contextMenu.targetId) }
+      { label: removeSessionLabel + '…', icon: <TrashIcon className={iconClass} />, danger: true, action: () => openDialog('delete-session', contextMenu.targetId) }
     ]
   }
 

@@ -12,7 +12,7 @@ function setup(changes: Partial<Session> = {}) {
     getProject: () => ({ path: '/repo' }),
     listProjects: () => [{ path: '/repo' }],
     listSessions: vi.fn(() => [row]),
-    listSessionLocations: vi.fn(() => [row]),
+    hasAttachedTerminals: vi.fn(() => false),
     updateSession: vi.fn((_id: string, changes: Partial<Session>) => Object.assign(row, changes)),
     removeSession: vi.fn(),
     removeProject: vi.fn()
@@ -41,44 +41,74 @@ describe('Workspace cleanup', () => {
     const { submit, pty, row, db, services } = setup()
     const original = { ...row }
     row.last_exited_at = 9500
-    await expect(submit('delete', original)).rejects.toThrow('changed')
+    await expect(submit('remove', original)).rejects.toThrow('changed')
     pty.isRunning.mockReturnValue(true)
     await expect(submit('archive')).rejects.toThrow('running')
-    await expect(submit('delete')).rejects.toThrow('running')
+    await expect(submit('remove')).rejects.toThrow('running')
     pty.isRunning.mockReturnValue(false)
     row.status = 'active'
-    await expect(submit('delete')).rejects.toThrow('running')
+    await expect(submit('remove')).rejects.toThrow('running')
     expect(db.removeSession).not.toHaveBeenCalled()
     row.status = 'idle'
-    const deletion = submit('delete')
+    const deletion = submit('remove')
     await expect(restartSession(services, row.id)).rejects.toThrow('already')
     await deletion
     expect(db.removeSession).toHaveBeenCalledOnce()
     expect(pty.killSessionAndWait).not.toHaveBeenCalled()
   })
 
-  it('protects attached terminals and shared worktrees, including archived users', async () => {
+  it('leaves shared worktrees intact and only unlinks the requested entry', async () => {
     const { db, submit, row, worktree } = setup({ worktree_path: '/folder' })
-    db.listSessionLocations.mockReturnValue([row, { ...row, id: 'child', type: 'quick-terminal', parent_session_id: row.id }])
+    db.hasAttachedTerminals.mockReturnValue(true)
     await expect(submit('archive')).rejects.toThrow('attached')
-    await expect(submit('delete')).rejects.toThrow('attached')
-    db.listSessionLocations.mockReturnValue([row, { ...row, id: 'other', status: 'archived' }])
-    await expect(submit('delete')).rejects.toThrow('Another session')
+    await expect(submit('remove')).rejects.toThrow('attached')
     expect(db.removeSession).not.toHaveBeenCalled()
+    db.hasAttachedTerminals.mockReturnValue(false)
+    db.listSessions.mockReturnValue([row, { ...row, id: 'other', status: 'archived' }])
+    await submit('remove')
+    expect(db.removeSession).toHaveBeenCalledWith('s', '/folder')
+    expect(worktree.autoCommit).not.toHaveBeenCalled()
     expect(worktree.pushBranch).not.toHaveBeenCalled()
     expect(worktree.remove).not.toHaveBeenCalled()
   })
 
-  it('protects attached terminals and nested projects before a sidebar deletion stops anything', async () => {
-    const { db, services, pty, row } = setup({ worktree_path: '/folder' })
-    pty.isRunning.mockReturnValue(true)
-    db.listSessionLocations.mockReturnValue([row, { ...row, id: 'child', type: 'quick-terminal', parent_session_id: row.id }])
+  it('keeps a running provider and attached terminals safe through the legacy sidebar API', async () => {
+    const { db, services, pty, row, worktree } = setup({ worktree_path: '/folder' })
+    db.hasAttachedTerminals.mockReturnValue(true)
     await expect(deleteSession(services, row.id)).rejects.toThrow('attached')
-    db.listSessionLocations.mockReturnValue([row])
-    db.listProjects = () => [{ path: '/folder/subproject' }]
-    await expect(deleteSession(services, row.id)).rejects.toThrow('Another session or project')
+    db.hasAttachedTerminals.mockReturnValue(false)
+    pty.isRunning.mockReturnValue(true)
+    await expect(deleteSession(services, row.id)).rejects.toThrow('Exit the CLI')
+    pty.isRunning.mockReturnValue(false)
+    row.status = 'active'
+    await expect(deleteSession(services, row.id)).rejects.toThrow('Exit the CLI')
     expect(pty.killSessionAndWait).not.toHaveBeenCalled()
     expect(db.removeSession).not.toHaveBeenCalled()
+    row.status = 'idle'
+    await deleteSession(services, row.id)
+    expect(db.removeSession).toHaveBeenCalledWith('s', '/folder')
+    expect(worktree.remove).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed save without exposing local details or attempting Git cleanup', async () => {
+    const { db, submit, worktree } = setup({ worktree_path: '/folder' })
+    db.removeSession.mockImplementation(() => { throw new Error('disk failure in /private') })
+    await expect(submit('remove')).rejects.toThrow('Could not save the removal. The session and its notes were kept. Please try again.')
+    expect(worktree.autoCommit).not.toHaveBeenCalled()
+    expect(worktree.pushBranch).not.toHaveBeenCalled()
+    expect(worktree.remove).not.toHaveBeenCalled()
+  })
+
+  it('only stops a running shell on explicit Close terminal', async () => {
+    const { db, services, pty, row, worktree, submit } = setup({ type: 'quick-terminal', status: 'active' })
+    pty.isRunning.mockReturnValue(true)
+    await expect(submit('remove')).rejects.toThrow('running')
+    expect(pty.killSessionAndWait).not.toHaveBeenCalled()
+    await deleteSession(services, row.id)
+    expect(pty.killSessionAndWait).toHaveBeenCalledWith(row.id)
+    expect(db.removeSession).toHaveBeenCalledWith(row.id, undefined)
+    expect(worktree.autoCommit).not.toHaveBeenCalled()
+    expect(worktree.remove).not.toHaveBeenCalled()
   })
 
   it('protects the project when one of its terminals is still running', () => {
@@ -96,7 +126,7 @@ describe('Workspace cleanup', () => {
     await expect(submit('archive')).rejects.toThrow()
     expect(db.removeSession).not.toHaveBeenCalled()
     await submit('delete')
-    expect(db.removeSession).toHaveBeenCalledWith('s')
+    expect(db.removeSession).toHaveBeenCalledWith('s', undefined)
     expect(worktree.remove).not.toHaveBeenCalled()
   })
 })

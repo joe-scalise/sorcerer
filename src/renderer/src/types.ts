@@ -151,5 +151,13 @@ export interface QuickNote {
 // ── Split view — recursive binary tree ────────────────────────────
 
 export type SplitLeaf = { type: 'leaf'; id: string; sessionId: string | null }
-export type SplitBranch = { type: 'split'; id: string; direction: 'horizontal' | 'vertical'; ratio: number; children: [SplitNode, SplitNode] }
+export type SplitBranch = {
+  type: 'split'
+  id: string
+  direction: 'horizontal' | 'vertical'
+  ratio: number
+  /** A manually positioned divider bounds the area that can auto-balance. */
+  manual?: boolean
+  children: [SplitNode, SplitNode]
+}
 export type SplitNode = SplitLeaf | SplitBranch

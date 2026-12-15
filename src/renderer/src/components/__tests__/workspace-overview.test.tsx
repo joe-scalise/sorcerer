@@ -3,6 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { WorkspaceOverview, WorkspaceButton } from '../WorkspaceOverview'
+import { DeleteDialog } from '../dialogs/DeleteDialog'
 import { useProjectStore } from '../../stores/useProjectStore'
 import { detachSessions, useSessionStore } from '../../stores/useSessionStore'
 import { useUIStore, getAllSessionIds } from '../../stores/useUIStore'
@@ -12,7 +13,7 @@ import type { Session } from '../../types'
 vi.mock('../TerminalView', () => ({ disposeTerminal: vi.fn(), focusTerminal: vi.fn() }))
 vi.mock('../../utils/activateSession', () => ({ activateSession: vi.fn() }))
 import { activateSession } from '../../utils/activateSession'
-import { deletionMessage } from '../../utils/sessionCleanup'
+import { removalMessage } from '../../utils/sessionCleanup'
 
 let root: Root
 let host: HTMLDivElement
@@ -50,6 +51,46 @@ afterEach(() => {
 const selector = (query: string) => document.querySelector<HTMLButtonElement>(query)!
 const actions = (name: string) => selector(`[aria-label="Actions for ${name}"]`)
 
+it.each(['Docs', 'Old'])('the sidebar confirms local-only removal for %s without sending CLI metadata', async id => {
+  vi.useFakeTimers()
+  try {
+    useUIStore.getState().openDialog('delete-session', id)
+    useSessionStore.getState().updateSessionInStore(id, { provider_session_id: 'private', last_output_tail: 'private' })
+    act(() => root.render(<DeleteDialog />))
+    expect(selector('.dialog-title').textContent).toBe('Remove from Sorcerer')
+    expect(host.textContent).toContain('Quick Notes')
+    expect(host.textContent).toContain('CLI history and project files stay intact')
+    expect(host.textContent).not.toContain('private')
+    await act(async () => selector('.dialog-btn--danger').click())
+    const manage = vi.mocked(useSessionStore.getState().manageSession)
+    expect(manage).toHaveBeenCalledWith(expect.objectContaining({
+      action: 'remove', projectPath: '/alpha', target: expect.objectContaining({ id })
+    }))
+    expect(manage.mock.calls[0][0].target).not.toHaveProperty('provider_session_id')
+    expect(manage.mock.calls[0][0].target).not.toHaveProperty('last_output_tail')
+    act(() => vi.runAllTimers())
+  } finally { vi.useRealTimers() }
+})
+
+it('blocks removal in the sidebar while the CLI, an attached terminal or a notes popout is open', () => {
+  useUIStore.getState().openDialog('delete-session', 'Build')
+  act(() => root.render(<DeleteDialog />))
+  const confirm = selector('.dialog-btn--danger')
+  expect(confirm.disabled).toBe(true)
+  expect(host.textContent).toContain('Exit the CLI')
+  const idle = item('Build')
+  act(() => useSessionStore.setState({ sessions: [idle, item('shell', { type: 'quick-terminal', parent_session_id: idle.id })] }))
+  expect(confirm.disabled).toBe(true)
+  expect(host.textContent).toContain('Close attached terminals')
+  act(() => {
+    useSessionStore.setState({ sessions: [idle] })
+    useUIStore.setState({ poppedOutSessionIds: new Set(['quicknotes:session:Build']) })
+  })
+  expect(confirm.disabled).toBe(true)
+  expect(host.textContent).toContain('separate windows')
+  expect(useSessionStore.getState().manageSession).not.toHaveBeenCalled()
+})
+
 it('offers the same close action for a fresh workspace and a populated overview', () => {
   const close = vi.fn()
   act(() => root.render(<WorkspaceOverview onClose={close} />))
@@ -66,13 +107,13 @@ it('protects running, pending, split and popped out sessions, and disallows stal
   act(() => root.render(<WorkspaceOverview />))
   expect(actions('Build')).toBeNull()
   click(actions('Deploy'))
-  click(button('Delete…'))
-  expect(button('Delete session')).toBeTruthy()
+  click(button('Remove from Sorcerer…'))
+  expect(button('Remove from Sorcerer')).toBeTruthy()
   // Background provider discovery refreshes all rows, including unrelated targets.
   act(() => useSessionStore.setState(state => ({ sessions: state.sessions.map(s => ({ ...s })) })))
-  expect(button('Delete session')).toBeTruthy()
+  expect(button('Remove from Sorcerer')).toBeTruthy()
   act(() => useSessionStore.getState().updateSessionInStore('Deploy', { status: 'active' }))
-  expect(button('Delete session')).toBeUndefined()
+  expect(button('Remove from Sorcerer')).toBeUndefined()
   expect(actions('Deploy')).toBeNull()
   act(() => useSessionStore.setState({ pendingActions: { Docs: 'restart' } }))
   expect(actions('Docs')).toBeNull()
@@ -89,29 +130,32 @@ it('protects running, pending, split and popped out sessions, and disallows stal
   expect(useSessionStore.getState().manageSession).not.toHaveBeenCalled()
 })
 
-it('keeps delete behind explicit confirmation and shows failures in context', async () => {
-  const manage = vi.fn(async () => { throw new Error('Worktree in use') })
+it('confirms Sorcerer-only removal and shows failures in context', async () => {
+  const manage = vi.fn(async () => { throw new Error('Could not save the removal') })
   useSessionStore.setState({ manageSession: manage })
   act(() => root.render(<WorkspaceOverview />))
   click(actions('Deploy'))
-  click(button('Delete…'))
-  expect(host.textContent).toContain('ignored files')
+  click(button('Remove from Sorcerer…'))
+  expect(host.textContent).toContain('permanently removes the Sorcerer entry and its Quick Notes')
+  expect(host.textContent).toContain('CLI history, files, worktree and branch stay intact')
+  expect(host.textContent).toContain('Nothing is committed or pushed')
+  expect(host.textContent).toContain('Worktree kept at /alpha')
   click(button('Cancel'))
   expect(document.activeElement).toBe(actions('Deploy'))
   expect(manage).not.toHaveBeenCalled()
   click(actions('Deploy'))
-  click(button('Delete…'))
-  await act(async () => button('Delete session').click())
+  click(button('Remove from Sorcerer…'))
+  await act(async () => button('Remove from Sorcerer').click())
   expect(manage).toHaveBeenCalledWith(expect.objectContaining({
-    action: 'delete', projectPath: '/beta', target: expect.objectContaining({ id: 'Deploy', status: 'idle' })
+    action: 'remove', projectPath: '/beta', target: expect.objectContaining({ id: 'Deploy', status: 'idle' })
   }))
-  expect(selector('[role=alert]').textContent).toContain('Worktree in use')
+  expect(selector('[role=alert]').textContent).toContain('Could not save the removal')
 })
 
 it('offers archive and restore even when all remaining work is archived', async () => {
   act(() => root.render(<WorkspaceOverview />))
   click(actions('Docs'))
-  expect(host.textContent).toContain('without committing or pushing')
+  expect(host.textContent).toContain('Archive keeps this session and its Quick Notes')
   await act(async () => selector('.workspace-manage-actions button:nth-child(2)').click())
   expect(useSessionStore.getState().manageSession).toHaveBeenCalledWith(expect.objectContaining({ action: 'archive' }))
   act(() => useSessionStore.setState({ sessions: [item('Old', { status: 'archived' })] }))
@@ -128,11 +172,11 @@ it('never offers an archive for quick terminals or implies direct project files 
   act(() => root.render(<WorkspaceOverview />))
   click(actions('Docs'))
   expect(host.textContent).toContain('Close attached terminals')
-  expect(button('Delete…')).toBeUndefined()
+  expect(button('Remove from Sorcerer…')).toBeUndefined()
   click(actions('shell'))
-  expect(button('Delete terminal')).toBeTruthy()
+  expect(button('Close terminal')).toBeTruthy()
   expect(button('Archive')).toBeUndefined()
-  expect(deletionMessage(item('Docs'), useProjectStore.getState().projects[0])).toContain('Project files and Git are untouched')
+  expect(removalMessage(item('Docs'), useProjectStore.getState().projects[0])).toContain('CLI history and project files stay intact')
 })
 
 it('keeps restart-only providers quiet while surfacing real directory problems', () => {

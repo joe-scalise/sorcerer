@@ -13,6 +13,7 @@ import { getCodexRootThreadCwd, openReadableCodexStateDb, prepareCodexRootThread
 import { persistTerminalLaunch } from '../services/terminal-launch'
 import { PTYService } from '../services/pty-service'
 import { DatabaseService } from '../services/database-service'
+import { projectPathKey } from '../services/project-path'
 import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
 import { getProviderRunner, getProviderRunners } from '../services/provider-runners'
@@ -537,7 +538,7 @@ export async function getSessionResumeHealth(
         guidance: [
           'Resume the still-intact sibling session if that is the conversation you need.',
           'Create a worktree-backed session when you need parallel independent histories.',
-          'Archive or delete stale duplicate direct sessions after confirming which one is canonical.'
+          'Archive or remove duplicate entries from Sorcerer after confirming which session to keep.'
         ]
       }
     }
@@ -1437,11 +1438,6 @@ export function listProjects({ db }: HandlerServices): any[] {
 
 export class ProjectPathError extends Error {}
 
-function projectPathKey(folder: string): string {
-  const resolved = path.resolve(folder)
-  return process.platform === 'win32' ? path.toNamespacedPath(resolved).toLowerCase() : resolved
-}
-
 async function statProjectPath(folder: string) {
   return folder ? fs.promises.stat(folder).catch(() => null) : null
 }
@@ -1496,7 +1492,7 @@ export async function syncWorktrees(
 
   // Get existing session worktree paths from DB
   const dbSessions = db.listSessions(projectId)
-  const dbPaths = new Set(dbSessions.map((s: any) => s.worktree_path))
+  const dbPaths = new Set(dbSessions.filter(s => s.worktree_path).map(s => projectPathKey(s.worktree_path)))
 
   // Scan filesystem for valid worktree directories
   let created = 0
@@ -1504,7 +1500,7 @@ export async function syncWorktrees(
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
     const dirPath = path.join(workspacesDir, entry.name)
-    if (dbPaths.has(dirPath)) continue // already registered
+    if (dbPaths.has(projectPathKey(dirPath)) || db.isDetachedWorktree(dirPath)) continue
 
     // Verify it's a valid git worktree (has .git file or directory)
     const gitPath = path.join(dirPath, '.git')
@@ -1519,6 +1515,8 @@ export async function syncWorktrees(
       continue // skip broken worktrees
     }
 
+    // A removal in another window may have finished while Git was running.
+    if (db.isDetachedWorktree(dirPath)) continue
     const id = uuidv4()
     db.addSession({
       id,
@@ -1537,6 +1535,8 @@ export async function syncWorktrees(
     if (session.worktree_path === project.path) continue // main repo session
     if (session.type === 'quick-terminal') continue
     if (!fs.existsSync(session.worktree_path as string)) {
+      // A temporarily unavailable checkout isn't consent to discard notes.
+      if (db.getQuickNote(session.id, 'session')?.content) continue
       db.removeSession(session.id)
       removed++
     }
@@ -1702,7 +1702,7 @@ export async function createSession(
     resume_reason: initialResumeState.reason,
     provider: resolvedProvider,
     model: resolvedModel
-  })
+  }, { createdWorktree: worktreePath !== project.path })
   console.log('[session:create] Session saved:', { id, claudeSessionId, status: session?.status })
 
   ensureProviderTrust(resolvedProvider, worktreePath)
@@ -1863,52 +1863,39 @@ async function archiveStoppedSession(
 // Only fixed, user-facing messages from cleanup are safe to return over RPC.
 export class SessionCleanupError extends Error {}
 
-// Workspace never stops a process. A remote window can start a session or
-// change its worktree between opening the confirmation and submitting it.
-function checkWorkspaceTarget({ db, pty }: HandlerServices, { action, projectPath, target }: WorkspaceCommand) {
-  const session: Session | undefined = db.getSession(target.id)
-  const project = session && db.getProject(session.project_id)
-  if (!session || !project || project.path !== projectPath ||
-    !sameWorkspaceTarget(session, target) ||
-    (session.status !== 'idle' && session.status !== 'archived') || pty.isRunning(session.id)) {
-    throw new SessionCleanupError('This session changed or is running. Refresh Workspace and try again.')
-  }
-  if (action === 'restore' && session.status === 'archived') return
-  if (action === 'archive' && (session.status !== 'idle' || session.type === 'quick-terminal')) {
-    throw new SessionCleanupError('Only idle sessions can be archived.')
-  }
-  if (action !== 'archive' && action !== 'delete') throw new SessionCleanupError('Invalid Workspace action.')
-  if (action === 'archive') checkSessionDependents(db, session.id)
-}
-
-function checkSessionDependents(db: DatabaseService, sessionId: string, folderToRemove?: string) {
-  const others = db.listSessionLocations().filter(s => s.id !== sessionId)
-  if (others.some(s => s.parent_session_id === sessionId)) {
+function checkSessionDependents(db: DatabaseService, sessionId: string) {
+  if (db.hasAttachedTerminals(sessionId)) {
     throw new SessionCleanupError('Close the attached terminals before managing this session.')
   }
-  if (folderToRemove) {
-    const inside = (candidate: string) => {
-      const relative = path.relative(folderToRemove, candidate)
-      return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)
-    }
-    if (others.some(s => s.worktree_path && inside(s.worktree_path)) || db.listProjects().some(p => inside(p.path))) {
-      throw new SessionCleanupError('Another session or project uses this worktree. Archive the session to keep the files.')
-    }
-  }
 }
 
+// Both menus confirm against a snapshot. A second window can start, rename
+// or move the session while the first window is showing the confirmation.
 export function manageWorkspaceSession(services: HandlerServices, command: WorkspaceCommand): Promise<Session | null> {
-  const { action, target } = command
-  return runTerminalAction(services, target.id, async ({ db }, id) => {
-    const check = () => checkWorkspaceTarget(services, command)
-    check()
-    if (action === 'delete') {
-      await removeSessionAndWorkspace(services, id, check)
+  const { action, target, projectPath } = command
+  return runTerminalAction(services, target.id, async ({ db, pty }, id) => {
+    const session: Session | undefined = db.getSession(id)
+    const project = session && db.getProject(session.project_id)
+    if (!session || !project || project.path !== projectPath ||
+      !sameWorkspaceTarget(session, target) ||
+      (session.status !== 'idle' && session.status !== 'archived') || pty.isRunning(id)) {
+      throw new SessionCleanupError('This session changed or is running. Check it and try again.')
+    }
+    if (action === 'remove' || action === 'delete') {
+      removeSessionRecord(db, session, projectPath)
       return null
     }
-    // Organizing stopped work is a local metadata change. The separate
-    // stop-and-archive command still handles saving a running worktree.
     const archive = action === 'archive'
+    if (archive) {
+      if (session.status !== 'idle' || session.type === 'quick-terminal') {
+        throw new SessionCleanupError('Only idle sessions can be archived.')
+      }
+      checkSessionDependents(db, id)
+    } else if (action !== 'restore' || session.status !== 'archived') {
+      throw new SessionCleanupError('Invalid Workspace action.')
+    }
+
+    // The separate stop-and-archive command handles saving running work.
     return db.updateSession(id, {
       status: archive ? 'archived' : 'idle',
       pid: null,
@@ -1917,96 +1904,38 @@ export function manageWorkspaceSession(services: HandlerServices, command: Works
   })
 }
 
+// Legacy session:delete and quick-terminal close. Only an explicit shell
+// close can stop a process. Never stop a provider CLI to remove its entry.
 export function deleteSession(services: HandlerServices, sessionId: string): Promise<void> {
-  return runTerminalAction(services, sessionId, removeSessionAndWorkspace)
+  return runTerminalAction(services, sessionId, async ({ db, pty }, id) => {
+    const session: Session | undefined = db.getSession(id)
+    if (!session) return
+    if (session.type === 'quick-terminal') {
+      if (pty.isRunning(id)) {
+        if (session.worktree_path && workspaceContainsRuntime(session.worktree_path)) {
+          throw new SessionCleanupError('Sorcerer is running from this workspace. Close the terminal from another location.')
+        }
+        await pty.killSessionAndWait(id)
+      }
+    } else if (session.status === 'active' || pty.isRunning(id)) {
+      throw new SessionCleanupError('Exit the CLI before removing this session from Sorcerer.')
+    }
+    removeSessionRecord(db, session, db.getProject(session.project_id)?.path)
+  })
 }
 
-async function removeSessionAndWorkspace(
-  { db, pty, worktree }: HandlerServices,
-  sessionId: string,
-  checkConfirmation?: () => void
-): Promise<void> {
-  const session: Session | undefined = db.getSession(sessionId)
-  if (!session) return
-  const project = db.getProject(session.project_id)
+// Removing a Sorcerer entry must never call the provider, Git or the filesystem
+// to clean up a checkout. Shared and changed worktrees are safe to leave alone.
+function removeSessionRecord(db: DatabaseService, session: Session, projectPath?: string) {
   const terminal = session.type === 'quick-terminal'
-  const folder = !terminal && session.worktree_path !== project?.path ? session.worktree_path : undefined
-  if (session.worktree_path && workspaceContainsRuntime(session.worktree_path) && (folder || pty.isRunning(sessionId))) {
-    throw new SessionCleanupError('Sorcerer is running from this workspace. Start Sorcerer from another location before deleting the session.')
-  }
-
-  // Check both entry points before stopping a terminal or writing to Git. A
-  // sidebar deletion can stop its own process, but never an attached one.
-  const recheck = () => {
-    checkConfirmation?.()
-    if (terminal) return
-    const current = db.getSession(sessionId)
-    if (!project || !current || current.project_id !== session.project_id || current.type !== session.type ||
-      current.branch !== session.branch || current.worktree_path !== session.worktree_path ||
-      db.getProject(session.project_id)?.path !== project.path) {
-      throw new SessionCleanupError('The session or project changed. Check the session before deleting it.')
-    }
-    checkSessionDependents(db, sessionId, folder)
-  }
-  const verifyWorktree = async (checkout: string) => {
-    try {
-      await worktree.assertSessionWorktree(project.path, checkout, session.branch)
-    } catch {
-      throw new SessionCleanupError('Cannot confirm the original worktree and branch. Check the checkout or archive the session instead.')
-    }
-  }
-  recheck()
-  const stop = pty.isRunning(sessionId)
-  const hasWorktree = folder && fs.existsSync(folder)
-  if (hasWorktree) {
-    await verifyWorktree(folder)
-    recheck()
-  }
-  if (stop) {
-    await pty.killSessionAndWait(sessionId)
-    if (hasWorktree) await verifyWorktree(folder)
-    recheck()
-  }
-
-  // Quick terminals, direct project sessions and missing worktrees only
-  // need their database records removed. Do not touch Git in those cases.
-  if (hasWorktree) {
-    const commitResult = await worktree.autoCommit(folder)
-    if (commitResult.committed) console.log('[session:delete] Auto-committed:', commitResult.message)
-    if (!(await simpleGit(folder).status()).isClean()) {
-      throw new SessionCleanupError('Could not commit all changes. The session and workspace were kept. Check Git status before deleting.')
-    }
-
-    const pushResult = await worktree.pushBranch(project.path, session.branch)
-    if (pushResult.pushed) {
-      console.log('[session:delete] Pushed to remote before deletion')
-    } else {
-      console.log('[session:delete] Push skipped:', pushResult.error)
-    }
-
-    // The backup may have taken several seconds. Protect changes made in
-    // the meantime, including a newly attached terminal or another checkout.
-    await verifyWorktree(folder)
-    if (!(await simpleGit(folder).status()).isClean()) {
-      throw new SessionCleanupError('The worktree changed while saving. Check your changes and try again.')
-    }
-    recheck()
-  }
-
-  // Persist deletion first. A database failure must leave the checkout intact.
-  try { db.removeSession(sessionId) } catch (err: any) {
-    throw new Error(`Could not save the session deletion. The workspace and branch were kept. Restart Sorcerer and try again. ${err?.message || ''}`)
-  }
-
-  // Preserve the branch as a recovery path even if the push failed.
-  if (hasWorktree && fs.existsSync(folder)) {
-    try {
-      await worktree.remove(project.path, folder)
-      if (fs.existsSync(folder)) throw new Error('Workspace still exists')
-    } catch (err) {
-      console.error('[session:delete] Git worktree removal failed:', err)
-      throw new SessionCleanupError('The session was deleted, but workspace cleanup failed. The branch was kept. Check the worktree for remaining files.')
-    }
+  if (!terminal) checkSessionDependents(db, session.id)
+  const folder = !terminal && session.worktree_path &&
+    (!projectPath || projectPathKey(session.worktree_path) !== projectPathKey(projectPath))
+    ? session.worktree_path : undefined
+  try {
+    db.removeSession(session.id, folder)
+  } catch {
+    throw new SessionCleanupError('Could not save the removal. The session and its notes were kept. Please try again.')
   }
 }
 
@@ -2903,6 +2832,8 @@ export function saveQuickNote(
   content: string
 ): void {
   if (parentType === 'agent') requireStandaloneAgents(db)
+  // A pending autosave from another window must not resurrect removed notes.
+  if (parentType === 'session' && !db.getSession(parentId)) return
   db.saveQuickNote(id, parentId, parentType, content)
 }
 

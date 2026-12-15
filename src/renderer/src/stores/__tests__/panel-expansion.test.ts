@@ -37,3 +37,31 @@ it('leaves focus and maximization untouched for an unavailable expansion', () =>
   expect(useUIStore.getState().focusedPanelId).toBe('one')
   expect(useUIStore.getState().maximizedPanelId).toBe('one')
 })
+
+it.each(['splitRight', 'splitDown'] as const)('balances %s across restored panels and keeps the same selection', async split => {
+  const ui = useUIStore.getState()
+  ui[split]('session-1')
+  const first = useUIStore.getState().focusedPanelId!
+  ui.toggleMaximizePanel(first)
+  ui[split]('session-2')
+  const { splitRoot, focusedPanelId: empty, maximizedPanelId } = useUIStore.getState()
+  expect(maximizedPanelId).toBeNull()
+  expect(findLeaf(splitRoot!, empty!)?.sessionId).toBeNull()
+  expect(splitRoot).toMatchObject({ ratio: expect.closeTo(2 / 3), children: [
+    { ratio: 0.5, children: [{ id: first, sessionId: 'session-2' }, { id: empty }] },
+    { sessionId: 'session-1' }
+  ] })
+
+  ui.setSplitRatio(splitRoot!.id, 0.75)
+  ui.toggleMaximizePanel(empty!)
+  await useUIStore.persist.rehydrate()
+  expect(useUIStore.getState().splitRoot).toMatchObject({ ratio: 0.75, manual: true })
+  ui.balanceLayout()
+  expect(useUIStore.getState()).toMatchObject({
+    focusedPanelId: empty, maximizedPanelId: null,
+    splitRoot: { ratio: expect.closeTo(2 / 3), manual: false }
+  })
+  expect(useSessionStore.getState().activeSessionId).toBe('session-2')
+  ui.closePanel(empty!)
+  expect(useUIStore.getState()).toMatchObject({ splitRoot: { ratio: 0.5 }, focusedPanelId: first })
+})

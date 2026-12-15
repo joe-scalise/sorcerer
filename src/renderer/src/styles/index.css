@@ -2771,6 +2771,22 @@ select.dialog-input option {
   margin-bottom: 4px;
 }
 
+.dialog-confirm-body--removal {
+  overflow-wrap: anywhere;
+}
+
+.dialog-confirm-body--removal .dialog-confirm-subtext {
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.dialog-confirm-blocked {
+  margin-top: 12px;
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
 .dialog-error {
   margin-top: 12px;
   padding: 10px 12px;
@@ -3090,22 +3106,28 @@ button:focus-visible,
   color: var(--text-secondary);
 }
 
-.tree-item-tail.project-actions { gap: 3px; }
+.project-actions {
+  --project-action-size: 24px;
+  flex-shrink: 0;
+}
 .project-actions .tree-item-actions {
-  width: 24px;
-  height: 24px;
+  width: var(--project-action-size);
+  height: var(--project-action-size);
   color: var(--text-secondary);
 }
 .project-actions .tree-item-actions svg { width: 16px; height: 16px; }
 .project-actions .tree-item-actions:hover { color: var(--text-primary); }
-.project-actions .project-create--empty {
+.project-actions .project-create {
+  /* Center the full click target in the same column as session activity. */
+  margin-inline: calc((var(--sidebar-tail-size) - var(--project-action-size)) / 2);
   opacity: 1;
   pointer-events: auto;
 }
+.project-actions .project-create svg { width: var(--sidebar-icon-size); height: var(--sidebar-icon-size); }
 
 @media (hover: hover) {
-  /* Leave room for long names while the project actions are hidden. */
-  .tree-item:not(:hover):not(:focus-within) .project-actions .tree-item-actions:not(.project-create--empty) {
+  /* Leave room for long names while the project menu is hidden. */
+  .tree-item:not(:hover):not(:focus-within) .project-actions .tree-item-actions:not(.project-create) {
     position: absolute;
   }
 }
@@ -3191,6 +3213,7 @@ button:focus-visible,
    SPLIT VIEW
    ============================ */
 .split-container {
+  --split-divider-size: 4px;
   flex: 1;
   display: flex;
   min-width: 0;
@@ -3482,10 +3505,29 @@ button:focus-visible,
 }
 
 .split-divider {
+  position: relative;
+  touch-action: none;
+  user-select: none;
   flex-shrink: 0;
   background: var(--border-subtle);
   transition: background 0.15s;
   z-index: 5;
+}
+
+.split-divider::after {
+  content: '';
+  position: absolute;
+  inset: 0 -2px;
+}
+
+.split-divider--vertical::after {
+  inset: -2px 0;
+}
+
+.split-divider:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  background: var(--accent);
 }
 
 .split-divider:hover,
@@ -3495,12 +3537,12 @@ button:focus-visible,
 }
 
 .split-divider--horizontal {
-  width: 4px;
+  width: var(--split-divider-size);
   cursor: col-resize;
 }
 
 .split-divider--vertical {
-  height: 4px;
+  height: var(--split-divider-size);
   cursor: row-resize;
 }
 

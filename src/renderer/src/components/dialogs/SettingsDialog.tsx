@@ -258,7 +258,6 @@ function SessionsTab() {
   const [branchPrefix, setBranchPrefix] = useDebouncedSetting('branchPrefix', 'sorcerer/')
   const [autoArchive, setAutoArchive] = useSetting('autoArchive', 'false')
   const [idleTimeout, setIdleTimeout] = useSetting('idleTimeout', '30m')
-  const [confirmDelete, setConfirmDelete] = useSetting('confirmDelete', 'true')
   const { showProviderBadges, setShowProviderBadges } = useUIStore()
 
   return (
@@ -341,9 +340,6 @@ function SessionsTab() {
             { value: '2h', label: '2 hours' }
           ]}
         />
-      </SettingRow>
-      <SettingRow label="Confirm before delete" description="Show confirmation dialog when deleting sessions">
-        <Toggle checked={confirmDelete === 'true'} onChange={(v) => setConfirmDelete(v ? 'true' : 'false')} label="Confirm before delete" />
       </SettingRow>
 
       <SectionTitle>Sidebar</SectionTitle>

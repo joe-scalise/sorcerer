@@ -3,6 +3,7 @@ import { persist } from 'zustand/middleware'
 import { useSessionStore } from './useSessionStore'
 import type { SplitNode, SplitLeaf, SplitBranch } from '../types'
 import { expandPanelLayout, type PanelExpansionDirection } from '../utils/expandPanelLayout'
+import { balanceLayout, insertSplit, pruneLayout, resizeSplit } from '../utils/splitLayout'
 
 type DialogType =
   | 'new-session'
@@ -98,7 +99,8 @@ interface UIState {
   expandPanel: (panelId: string, direction: PanelExpansionDirection) => void
   closePanel: (panelId: string) => void
   closeSplit: () => void
-  setSplitRatio: (nodeId: string, ratio: number) => void
+  setSplitRatio: (nodeId: string, ratio: number | null) => void
+  balanceLayout: () => void
   setFocusedPanel: (panelId: string) => void
   setPanelSession: (panelId: string, sessionId: string | null) => void
   toggleMaximizePanel: (panelId: string) => void
@@ -166,45 +168,21 @@ export function getFirstLeaf(node: SplitNode): SplitLeaf {
   return getFirstLeaf(node.children[0])
 }
 
-function replaceNode(node: SplitNode, targetId: string, replacement: SplitNode): SplitNode {
-  if (node.id === targetId) return replacement
-  if (node.type === 'leaf') return node
-  return {
-    ...node,
-    children: [
-      replaceNode(node.children[0], targetId, replacement),
-      replaceNode(node.children[1], targetId, replacement)
-    ]
+function splitPanel(state: UIState, direction: SplitBranch['direction'], sessionId: string): Partial<UIState> {
+  syncSplitIdCounter(state.splitRoot)
+  const root: SplitNode = state.splitRoot ?? {
+    type: 'leaf', id: nextSplitId(), sessionId: useSessionStore.getState().activeSessionId
   }
-}
+  const focused = root.type === 'leaf' ? root : state.focusedPanelId && findLeaf(root, state.focusedPanelId)
+  if (!focused) return state
 
-function removeLeaf(node: SplitNode, leafId: string): SplitNode | null {
-  if (node.type === 'leaf') return node.id === leafId ? null : node
-  const [left, right] = node.children
-  if (left.id === leafId) return right
-  if (right.id === leafId) return left
-  const newLeft = removeLeaf(left, leafId)
-  if (newLeft !== left) {
-    return newLeft === null ? right : { ...node, children: [newLeft, right] }
+  const newLeaf: SplitLeaf = {
+    type: 'leaf', id: nextSplitId(), sessionId: focused.sessionId === sessionId ? null : sessionId
   }
-  const newRight = removeLeaf(right, leafId)
-  if (newRight !== right) {
-    return newRight === null ? left : { ...node, children: [left, newRight] }
-  }
-  return node
-}
-
-function updateNodeRatio(node: SplitNode, targetId: string, ratio: number): SplitNode {
-  if (node.id === targetId && node.type === 'split') {
-    return { ...node, ratio: Math.min(0.8, Math.max(0.2, ratio)) }
-  }
-  if (node.type === 'leaf') return node
   return {
-    ...node,
-    children: [
-      updateNodeRatio(node.children[0], targetId, ratio),
-      updateNodeRatio(node.children[1], targetId, ratio)
-    ]
+    splitRoot: insertSplit(root, focused.id, direction, newLeaf, nextSplitId()),
+    focusedPanelId: newLeaf.sessionId === null ? newLeaf.id : focused.id,
+    maximizedPanelId: null
   }
 }
 
@@ -437,92 +415,12 @@ export const useUIStore = create<UIState>()(
       focusModeSessionId: null,
       spotlightMode: false,
 
-      splitRight: (sessionId) => {
-        const state = get()
-        const activeId = useSessionStore.getState().activeSessionId
-        const direction = 'horizontal' as const
-        syncSplitIdCounter(state.splitRoot)
+      splitRight: (sessionId) => set(state => splitPanel(state, 'horizontal', sessionId)),
+      splitDown: (sessionId) => set(state => splitPanel(state, 'vertical', sessionId)),
 
-        if (!state.splitRoot) {
-          const leftId = nextSplitId()
-          const rightId = nextSplitId()
-          const branchId = nextSplitId()
-          const newSessionId = activeId === sessionId ? null : sessionId
-          set({
-            splitRoot: {
-              type: 'split', id: branchId, direction, ratio: 0.5,
-              children: [
-                { type: 'leaf', id: leftId, sessionId: activeId },
-                { type: 'leaf', id: rightId, sessionId: newSessionId }
-              ]
-            },
-            focusedPanelId: newSessionId === null ? rightId : leftId
-          })
-        } else {
-          const focusedId = state.focusedPanelId
-          if (!focusedId) return
-          const focused = findLeaf(state.splitRoot, focusedId)
-          if (!focused) return
-
-          const newLeafId = nextSplitId()
-          const branchId = nextSplitId()
-          const newSessionId = focused.sessionId === sessionId ? null : sessionId
-          const newBranch: SplitBranch = {
-            type: 'split', id: branchId, direction, ratio: 0.5,
-            children: [
-              { ...focused },
-              { type: 'leaf', id: newLeafId, sessionId: newSessionId }
-            ]
-          }
-          set({
-            splitRoot: replaceNode(state.splitRoot, focusedId, newBranch),
-            focusedPanelId: newSessionId === null ? newLeafId : focusedId
-          })
-        }
-      },
-
-      splitDown: (sessionId) => {
-        const state = get()
-        const activeId = useSessionStore.getState().activeSessionId
-        const direction = 'vertical' as const
-        syncSplitIdCounter(state.splitRoot)
-
-        if (!state.splitRoot) {
-          const leftId = nextSplitId()
-          const rightId = nextSplitId()
-          const branchId = nextSplitId()
-          const newSessionId = activeId === sessionId ? null : sessionId
-          set({
-            splitRoot: {
-              type: 'split', id: branchId, direction, ratio: 0.5,
-              children: [
-                { type: 'leaf', id: leftId, sessionId: activeId },
-                { type: 'leaf', id: rightId, sessionId: newSessionId }
-              ]
-            },
-            focusedPanelId: newSessionId === null ? rightId : leftId
-          })
-        } else {
-          const focusedId = state.focusedPanelId
-          if (!focusedId) return
-          const focused = findLeaf(state.splitRoot, focusedId)
-          if (!focused) return
-
-          const newLeafId = nextSplitId()
-          const branchId = nextSplitId()
-          const newSessionId = focused.sessionId === sessionId ? null : sessionId
-          const newBranch: SplitBranch = {
-            type: 'split', id: branchId, direction, ratio: 0.5,
-            children: [
-              { ...focused },
-              { type: 'leaf', id: newLeafId, sessionId: newSessionId }
-            ]
-          }
-          set({
-            splitRoot: replaceNode(state.splitRoot, focusedId, newBranch),
-            focusedPanelId: newSessionId === null ? newLeafId : focusedId
-          })
-        }
+      balanceLayout: () => {
+        const { splitRoot } = get()
+        if (splitRoot) set({ splitRoot: balanceLayout(splitRoot), maximizedPanelId: null })
       },
 
       expandPanel: (panelId, direction) => {
@@ -540,7 +438,7 @@ export const useUIStore = create<UIState>()(
         const clearFocusMode = panel?.sessionId && state.focusModeSessionId === panel.sessionId ? null : state.focusModeSessionId
 
         const clearMaximized = state.maximizedPanelId === panelId ? null : state.maximizedPanelId
-        const result = removeLeaf(state.splitRoot, panelId)
+        const result = pruneLayout(state.splitRoot, leaf => leaf.id !== panelId)
         if (!result || result.type === 'leaf') {
           set({ splitRoot: null, focusedPanelId: null, maximizedPanelId: null, focusModeSessionId: clearFocusMode })
           if (result?.sessionId) {
@@ -560,7 +458,8 @@ export const useUIStore = create<UIState>()(
       setSplitRatio: (nodeId, ratio) => {
         const state = get()
         if (!state.splitRoot) return
-        set({ splitRoot: updateNodeRatio(state.splitRoot, nodeId, ratio) })
+        const splitRoot = resizeSplit(state.splitRoot, nodeId, ratio)
+        if (splitRoot !== state.splitRoot) set({ splitRoot })
       },
 
       setFocusedPanel: (panelId) => set({ focusedPanelId: panelId }),

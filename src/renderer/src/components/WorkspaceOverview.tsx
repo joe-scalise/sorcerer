@@ -10,7 +10,7 @@ import type { Session } from '../types'
 import { sameWorkspaceTarget } from '../../../shared/session'
 import { Dialog } from './Dialog'
 import { WorkspaceSessionActions } from './WorkspaceSessionActions'
-import { AlertTriangleIcon, ArchiveIcon, MoreHorizontalIcon, FolderPlusIcon, GitBranchIcon, PlusIcon, SearchIcon, SplitHorizontalIcon, TerminalIcon } from './icons'
+import { AlertTriangleIcon, ArchiveIcon, MoreHorizontalIcon, FolderPlusIcon, GitBranchIcon, PlusIcon, SearchIcon, SplitHorizontalIcon, TerminalIcon, WorkspaceIcon } from './icons'
 import '../styles/workspace.css'
 
 function reviewReason(s: Session, checks: ReturnType<typeof useResumeChecks.getState>) {
@@ -28,21 +28,13 @@ function eventTime(s: Session) {
 const dateLabel = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 const filters = ['All', 'Review', 'Running', 'Idle', 'Archived'] as const
 
-function BranchMark() {
-  return <svg className="workspace-mark" aria-hidden="true" viewBox="0 0 36 32" fill="none" stroke="currentColor" strokeWidth="2">
-    <path d="M5 16h26M10 16c9 0 5-11 15-11h6M10 16c9 0 5 11 15 11h6" />
-    <circle cx="4" cy="16" r="3" fill="currentColor" />
-    {[5, 16, 27].map(y => <circle key={y} cx="31" cy={y} r="3" fill="var(--bg-root)" />)}
-  </svg>
-}
-
 export const WorkspaceButton = memo(function WorkspaceButton() {
   const [open, setOpen] = useState(false)
   const checks = useResumeChecks()
   const review = useSessionStore(s => s.sessions.filter(item => !item.agentId && reviewReason(item, checks)).length)
   return <>
     <button className="workspace-trigger" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-      <BranchMark /> Workspace {review > 0 && <span>{review} to review</span>}
+      <WorkspaceIcon className="workspace-mark" aria-hidden="true" /> Workspace {review > 0 && <span>{review} to review</span>}
     </button>
     {open && createPortal(<Dialog open title="Workspace" onClose={() => setOpen(false)}>
       <WorkspaceOverview dismiss={() => setOpen(false)} />
@@ -118,7 +110,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
   }
 
   if (!inventory.length && !archived.length) return <section className="workspace-start">
-    <div className="workspace-start-heading"><BranchMark />{close}</div>
+    <div className="workspace-start-heading"><WorkspaceIcon className="workspace-mark" aria-hidden="true" />{close}</div>
     <h1>{projects.length ? 'Start a session' : 'Set up your workspace'}</h1>
     <p>{projects.length ? 'Choose a project and a provider, or bring an existing conversation into Sorcerer.' : 'Add a project folder to run coding sessions and compare their work side by side.'}</p>
     <div>
@@ -130,7 +122,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
   return <section aria-label="Project sessions" className="workspace">
     <div className="workspace-inner">
       {!dismiss && <header className="workspace-heading">
-        <BranchMark /><h1>Workspace</h1>
+        <WorkspaceIcon className="workspace-mark" aria-hidden="true" /><h1>Workspace</h1>
         {showQuickSwitch && <button className="workspace-action" onClick={() => {
           useUIStore.getState().openSearch()
           document.querySelector<HTMLInputElement>('.search-input')?.focus()
