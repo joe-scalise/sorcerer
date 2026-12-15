@@ -33,7 +33,9 @@ export interface Session {
 // Keep destructive confirmations tied to the exact session and project shown.
 // Never send transcript tails or provider credentials back with a command.
 export type WorkspaceCommand = {
-  action: 'archive' | 'restore' | 'delete'
+  // Older clients send 'delete'. Use 'remove' so an older host cannot
+  // interpret a local-only confirmation as permission to remove a checkout.
+  action: 'archive' | 'restore' | 'remove' | 'delete'
   projectPath: string
   target: Pick<Session, 'id' | 'name' | 'status' | 'project_id' | 'worktree_path' | 'branch' | 'type' | 'started_at' | 'last_exited_at'>
 }

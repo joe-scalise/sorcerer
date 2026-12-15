@@ -63,3 +63,50 @@ it.each(['session', 'quick-terminal', 'agent', 'notes', 'empty'])('expands the s
   expect(host.querySelectorAll('.split-panel')).toHaveLength(3)
   expect(document.querySelector('[role="menu"]')).toBeNull()
 })
+
+it('supports keyboard and double-click resizing and balances both axes from an empty panel menu', async () => {
+  useUIStore.setState({
+    focusedPanelId: 'first',
+    splitRoot: { type: 'split', id: 'columns', direction: 'horizontal', ratio: 0.6, children: [
+      { type: 'leaf', id: 'first', sessionId: null },
+      { type: 'split', id: 'rows', direction: 'vertical', ratio: 0.35, children: [
+        { type: 'leaf', id: 'second', sessionId: null },
+        { type: 'leaf', id: 'third', sessionId: null }
+      ] }
+    ] }
+  })
+  await act(async () => root.render(<MainContent />))
+  const columns = host.querySelector<HTMLElement>('[role="separator"][aria-label="Resize columns"]')!
+  const rows = host.querySelector<HTMLElement>('[role="separator"][aria-label="Resize rows"]')!
+  const press = (divider: HTMLElement, key: string) => act(() => {
+    divider.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key }))
+  })
+  expect(columns.getAttribute('aria-orientation')).toBe('vertical')
+  expect(rows.getAttribute('aria-orientation')).toBe('horizontal')
+  act(() => { columns.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })) })
+  expect(columns.getAttribute('aria-valuenow')).toBe('50')
+  expect(rows.getAttribute('aria-valuenow')).toBe('35')
+  press(rows, 'Enter')
+  expect(rows.getAttribute('aria-valuenow')).toBe('50')
+  press(columns, 'ArrowRight')
+  press(rows, 'ArrowUp')
+  expect(columns.getAttribute('aria-valuenow')).toBe('52')
+  expect(rows.getAttribute('aria-valuenow')).toBe('48')
+  act(() => host.querySelectorAll<HTMLButtonElement>('[aria-label="Panel actions"]')[2].click())
+  const balance = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === 'Balance Layout')!
+  act(() => balance.click())
+  expect(columns.getAttribute('aria-valuenow')).toBe('50')
+  expect(rows.getAttribute('aria-valuenow')).toBe('50')
+  expect(useUIStore.getState().focusedPanelId).toBe('first')
+  expect(document.querySelector('[role="menu"]')).toBeNull()
+})
+
+it('omits layout commands when restore leaves a single panel', async () => {
+  useUIStore.setState({ focusedPanelId: 'only', splitRoot: { type: 'leaf', id: 'only', sessionId: null } })
+  await act(async () => root.render(<MainContent />))
+  act(() => host.querySelector<HTMLButtonElement>('[aria-label="Panel actions"]')!.click())
+  const menu = document.querySelector('[role="menu"]')!
+  expect(menu.textContent).toContain('Spotlight')
+  expect(menu.textContent).not.toContain('Balance Layout')
+  expect(host.querySelector('.split-divider')).toBeNull()
+})

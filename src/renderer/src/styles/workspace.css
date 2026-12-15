@@ -37,8 +37,8 @@
 }
 
 .workspace-trigger span { color: var(--workspace-review); }
-.workspace-trigger .workspace-mark { width: 17px; height: 16px; }
-.workspace-mark { width: 32px; height: 28px; color: var(--workspace-secondary); flex-shrink: 0; }
+.workspace-mark { width: 24px; height: 24px; flex-shrink: 0; }
+.workspace-trigger .workspace-mark { width: var(--sidebar-icon-size); height: var(--sidebar-icon-size); }
 .workspace-trigger:hover, .workspace button:enabled:hover, .workspace-start button:hover {
   color: var(--text-primary);
   background: var(--bg-hover);
@@ -183,7 +183,7 @@
   margin-top: 8px;
   flex-wrap: wrap;
 }
-/* Keep permanent confirmation away from the initial Delete button. */
+/* Keep confirmation away from the initial removal button. */
 .workspace-manage-actions[data-confirm=true] .workspace-remove { margin-right: auto; order: -1; }
 .workspace-manage button.workspace-remove, .workspace-manage [role=alert] {
   color: color-mix(in srgb, var(--danger) 66%, var(--workspace-ink));

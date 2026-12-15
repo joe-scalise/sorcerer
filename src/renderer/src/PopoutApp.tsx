@@ -1,16 +1,19 @@
-import { useEffect, useRef, useState, useCallback, type ReactElement } from 'react'
+import { useEffect, useEffectEvent, useRef, useState, useCallback, type ReactElement } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { getApi } from './api/client'
 import { getFeatures } from './features'
 import { getAppliedTheme, getThemeById, applyTheme, toXtermTheme } from './themes'
-import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, SplitVerticalIcon, MaximizeIcon, MinimizeIcon, EyeIcon } from './components/icons'
+import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, SplitVerticalIcon, BalanceLayoutIcon, MaximizeIcon, MinimizeIcon, EyeIcon } from './components/icons'
 import { PanelActionsMenu, type PanelActionMenuItem } from './components/PanelActionsMenu'
 import { QuickNotesPanel, parseQuickNotesPanelId } from './components/QuickNotesPanel'
 import { useQuickNotesStore } from './stores/useQuickNotesStore'
-import { findLeafBySession } from './stores/useUIStore'
+import { findLeaf, findLeafBySession, getAllSessionIds, getFirstLeaf } from './stores/useUIStore'
+import { balanceLayout, insertSplit, pruneLayout, resizeSplit } from './utils/splitLayout'
+import { SplitContainer } from './components/SplitContainer'
 import type { SorcererTheme } from './themes'
-import type { Agent, Project, Session, SplitBranch, SplitLeaf, SplitNode } from './types'
+import type { Agent, Project, Session, SplitLeaf, SplitNode } from './types'
 import '@xterm/xterm/css/xterm.css'
 
 interface PopoutParams {
@@ -27,11 +30,6 @@ type EntityMap = {
   sessions: Session[]
   agents: Agent[]
   projects: Project[]
-}
-
-function getHydrationPanelIds(node: SplitNode | null, fallbackPanelId: string): string[] {
-  const ids = getAllPanelIds(node)
-  return ids.length > 0 ? ids : [fallbackPanelId]
 }
 
 let splitIdCounter = 0
@@ -52,59 +50,6 @@ function parsePopoutParams(): PopoutParams | null {
     themeId: params.get('theme') || 'default',
     projectName: params.get('project') || undefined,
     branch: params.get('branch') || undefined
-  }
-}
-
-function findLeaf(node: SplitNode, leafId: string): SplitLeaf | null {
-  if (node.type === 'leaf') return node.id === leafId ? node : null
-  return findLeaf(node.children[0], leafId) || findLeaf(node.children[1], leafId)
-}
-
-function getAllPanelIds(node: SplitNode | null): string[] {
-  if (!node) return []
-  if (node.type === 'leaf') return node.sessionId ? [node.sessionId] : []
-  return getAllPanelIds(node.children[0]).concat(getAllPanelIds(node.children[1]))
-}
-
-function getFirstLeaf(node: SplitNode): SplitLeaf {
-  return node.type === 'leaf' ? node : getFirstLeaf(node.children[0])
-}
-
-function replaceNode(node: SplitNode, targetId: string, replacement: SplitNode): SplitNode {
-  if (node.id === targetId) return replacement
-  if (node.type === 'leaf') return node
-  return {
-    ...node,
-    children: [
-      replaceNode(node.children[0], targetId, replacement),
-      replaceNode(node.children[1], targetId, replacement)
-    ]
-  }
-}
-
-function removeLeaf(node: SplitNode, leafId: string): SplitNode | null {
-  if (node.type === 'leaf') return node.id === leafId ? null : node
-  const [left, right] = node.children
-  if (left.id === leafId) return right
-  if (right.id === leafId) return left
-  const newLeft = removeLeaf(left, leafId)
-  if (newLeft !== left) return newLeft === null ? right : { ...node, children: [newLeft, right] }
-  const newRight = removeLeaf(right, leafId)
-  if (newRight !== right) return newRight === null ? left : { ...node, children: [left, newRight] }
-  return node
-}
-
-function updateNodeRatio(node: SplitNode, targetId: string, ratio: number): SplitNode {
-  if (node.id === targetId && node.type === 'split') {
-    return { ...node, ratio: Math.min(0.8, Math.max(0.2, ratio)) }
-  }
-  if (node.type === 'leaf') return node
-  return {
-    ...node,
-    children: [
-      updateNodeRatio(node.children[0], targetId, ratio),
-      updateNodeRatio(node.children[1], targetId, ratio)
-    ]
   }
 }
 
@@ -320,43 +265,6 @@ export function PopoutTerminal({ sessionId, onExited, focusRequest = 0 }: {
   )
 }
 
-function SplitDivider({ direction, onDrag }: { direction: 'horizontal' | 'vertical'; onDrag: (ratio: number) => void }) {
-  const isDragging = useRef(false)
-  const containerRef = useRef<HTMLElement | null>(null)
-
-  const onMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault()
-    isDragging.current = true
-    containerRef.current = (e.currentTarget as HTMLElement).parentElement
-    document.body.style.cursor = direction === 'horizontal' ? 'col-resize' : 'row-resize'
-    document.body.style.userSelect = 'none'
-  }, [direction])
-
-  useEffect(() => {
-    const onMouseMove = (e: MouseEvent) => {
-      if (!isDragging.current || !containerRef.current) return
-      const rect = containerRef.current.getBoundingClientRect()
-      onDrag(direction === 'horizontal'
-        ? (e.clientX - rect.left) / rect.width
-        : (e.clientY - rect.top) / rect.height)
-    }
-    const onMouseUp = () => {
-      if (!isDragging.current) return
-      isDragging.current = false
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-    }
-    window.addEventListener('mousemove', onMouseMove)
-    window.addEventListener('mouseup', onMouseUp)
-    return () => {
-      window.removeEventListener('mousemove', onMouseMove)
-      window.removeEventListener('mouseup', onMouseUp)
-    }
-  }, [direction, onDrag])
-
-  return <div className={`split-divider split-divider--${direction}`} onMouseDown={onMouseDown} />
-}
-
 function PopoutLeafContent({
   panelId,
   data,
@@ -467,11 +375,14 @@ function PopoutLeafContent({
 
 function PopoutWorkspace({ params }: { params: PopoutParams }) {
   const [data, setData] = useState<EntityMap>({ sessions: [], agents: [], projects: [] })
-  const [splitRoot, setSplitRoot] = useState<SplitNode>({
+  const [splitRoot, setSplitRoot] = useState<SplitNode>(() => ({
     type: 'leaf',
     id: nextSplitId(),
     sessionId: params.panelId
-  })
+  }))
+  // Moving a divider must not refetch sessions or resync panel ownership over IPC.
+  const selectPanelIds = useShallow(getAllSessionIds)
+  const panelIds = selectPanelIds(splitRoot)
   const [focusedPanelId, setFocusedPanelId] = useState(splitRoot.id)
   const [focusRequest, setFocusRequest] = useState(0)
   const [maximizedPanelId, setMaximizedPanelId] = useState<string | null>(null)
@@ -480,17 +391,16 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
   const reloadQueuedRef = useRef(false)
   const queuedPanelIdsRef = useRef<string[] | null>(null)
 
-  const loadEntities = useCallback(async (panelIds?: string[]) => {
+  const loadEntities = useCallback(async (ids = panelIds.length ? panelIds : [params.panelId]) => {
     if (loadInFlightRef.current) {
       reloadQueuedRef.current = true
-      queuedPanelIdsRef.current = panelIds ?? getHydrationPanelIds(splitRoot, params.panelId)
+      queuedPanelIdsRef.current = ids
       return
     }
 
     loadInFlightRef.current = true
     try {
-      const nextPanelIds = panelIds ?? getHydrationPanelIds(splitRoot, params.panelId)
-      const { sessions, agents, projects } = await getApi().popout.getEntities(nextPanelIds)
+      const { sessions, agents, projects } = await getApi().popout.getEntities(ids)
       setData({ sessions, agents, projects })
     } finally {
       loadInFlightRef.current = false
@@ -501,19 +411,19 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
         void loadEntities(nextQueuedIds ?? undefined)
       }
     }
-  }, [params.panelId, splitRoot])
+  }, [params.panelId, panelIds])
 
   useEffect(() => {
-    void loadEntities(getHydrationPanelIds(splitRoot, params.panelId))
+    void loadEntities()
     const interval = setInterval(() => {
       if (!document.hidden) {
-        void loadEntities(getHydrationPanelIds(splitRoot, params.panelId))
+        void loadEntities()
       }
     }, 5000)
-    const handleWindowFocus = () => { void loadEntities(getHydrationPanelIds(splitRoot, params.panelId)) }
+    const handleWindowFocus = () => { void loadEntities() }
     const handleVisibilityChange = () => {
       if (!document.hidden) {
-        void loadEntities(getHydrationPanelIds(splitRoot, params.panelId))
+        void loadEntities()
       }
     }
     window.addEventListener('focus', handleWindowFocus)
@@ -523,32 +433,30 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
       window.removeEventListener('focus', handleWindowFocus)
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
-  }, [loadEntities, params.panelId, splitRoot])
+  }, [loadEntities])
 
   useEffect(() => {
-    void getApi().popout.syncPanels(params.windowId, getAllPanelIds(splitRoot))
-  }, [params.windowId, splitRoot])
+    void getApi().popout.syncPanels(params.windowId, panelIds)
+  }, [params.windowId, panelIds])
 
+  const readyForSelection = findLeaf(splitRoot, focusedPanelId)?.sessionId === null
   useEffect(() => {
-    const focusedLeaf = findLeaf(splitRoot, focusedPanelId)
-    const ready = !!focusedLeaf && focusedLeaf.sessionId === null
-    void getApi().popout.setSelectionTargetReady(params.windowId, ready)
+    void getApi().popout.setSelectionTargetReady(params.windowId, readyForSelection)
     return () => {
       void getApi().popout.setSelectionTargetReady(params.windowId, false)
     }
-  }, [params.windowId, splitRoot, focusedPanelId])
+  }, [params.windowId, readyForSelection, focusedPanelId])
 
-  useEffect(() => {
-    return getApi().popout.onFocusPanel(panelId => {
-      const leaf = findLeafBySession(splitRoot, panelId)
-      if (!leaf) return
-      // The target may be idle. Never leave input attached to the previous PTY.
-      if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-      setFocusedPanelId(leaf.id)
-      setMaximizedPanelId(current => current ? leaf.id : null)
-      setFocusRequest(previous => previous + 1)
-    })
-  }, [splitRoot])
+  const focusPanel = useEffectEvent((panelId: string) => {
+    const leaf = findLeafBySession(splitRoot, panelId)
+    if (!leaf) return
+    // The target may be idle. Never leave input attached to the previous PTY.
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+    setFocusedPanelId(leaf.id)
+    setMaximizedPanelId(current => current ? leaf.id : null)
+    setFocusRequest(previous => previous + 1)
+  })
+  useEffect(() => getApi().popout.onFocusPanel(id => focusPanel(id)), [])
 
   useEffect(() => {
     const unsubAssign = getApi().popout.onAssignPanel((panelId: string) => {
@@ -572,41 +480,30 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
   }, [focusedPanelId])
 
   useEffect(() => {
-    const title = buildTitleForPanel(getAllPanelIds(splitRoot)[0] || params.panelId, data)
-    document.title = getAllPanelIds(splitRoot).length > 1
-      ? `${title} +${getAllPanelIds(splitRoot).length - 1} — Sorcerer`
+    const title = buildTitleForPanel(panelIds[0] || params.panelId, data)
+    document.title = panelIds.length > 1
+      ? `${title} +${panelIds.length - 1} — Sorcerer`
       : `${title} — Sorcerer`
-  }, [data, params.panelId, splitRoot])
+  }, [data, params.panelId, panelIds])
 
   const updateSessionState = (panelId: string, status: string, pid: number | null) => {
     // Session exits are published by the main process after persistence.
     if (status !== 'idle' || !data.sessions.some(s => s.id === panelId)) {
       getApi().popout.notifySessionUpdated(panelId, status, pid)
     }
-    void loadEntities(getHydrationPanelIds(splitRoot, params.panelId))
+    void loadEntities()
   }
 
   const splitFocused = (leafId: string, direction: 'horizontal' | 'vertical', panelId: string) => {
-    setFocusedPanelId(leafId)
-    setSplitRoot((current) => {
-      const focused = findLeaf(current, leafId)
-      if (!focused) return current
-      const newLeafId = nextSplitId()
-      const branchId = nextSplitId()
-      const newPanelId = focused.sessionId === panelId ? null : panelId
-      const newBranch: SplitBranch = {
-        type: 'split',
-        id: branchId,
-        direction,
-        ratio: 0.5,
-        children: [
-          { ...focused },
-          { type: 'leaf', id: newLeafId, sessionId: newPanelId }
-        ]
-      }
-      setFocusedPanelId(newLeafId)
-      return replaceNode(current, leafId, newBranch)
-    })
+    const focused = findLeaf(splitRoot, leafId)
+    if (!focused) return
+    const newLeaf: SplitLeaf = {
+      type: 'leaf', id: nextSplitId(), sessionId: focused.sessionId === panelId ? null : panelId
+    }
+    const branchId = nextSplitId()
+    setSplitRoot(current => insertSplit(current, leafId, direction, newLeaf, branchId))
+    setFocusedPanelId(newLeaf.id)
+    setMaximizedPanelId(null)
   }
 
   const closeLeaf = async (leafId: string, panelId: string | null) => {
@@ -617,11 +514,11 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
     const session = panelId ? data.sessions.find((entry) => entry.id === panelId) : null
     if (session?.type === 'quick-terminal') {
       await getApi().session.delete(session.id)
-      void loadEntities(getHydrationPanelIds(splitRoot, params.panelId))
+      void loadEntities()
     }
 
     setSplitRoot((current) => {
-      const result = removeLeaf(current, leafId)
+      const result = pruneLayout(current, leaf => leaf.id !== leafId)
       if (!result) {
         window.close()
         return current
@@ -730,6 +627,16 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
           }
         )
       }
+      if (splitRoot.type === 'split') {
+        panelMenuItems.push({
+          label: 'Balance Layout',
+          icon: <BalanceLayoutIcon />,
+          action: () => {
+            setSplitRoot(balanceLayout)
+            setMaximizedPanelId(null)
+          }
+        })
+      }
       if (panelMenuItems.length > 0) {
         panelMenuItems.push({ type: 'separator' })
       }
@@ -785,17 +692,11 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
       )
     }
 
-    const [child1, child2] = node.children
     return (
-      <div className={`split-container split-container--${node.direction}`}>
-        <div className="split-pane" style={node.direction === 'horizontal' ? { width: `${node.ratio * 100}%` } : { height: `${node.ratio * 100}%` }}>
-          {renderNode(child1)}
-        </div>
-        <SplitDivider direction={node.direction} onDrag={(ratio) => setSplitRoot((current) => updateNodeRatio(current, node.id, ratio))} />
-        <div className="split-pane" style={node.direction === 'horizontal' ? { width: `${(1 - node.ratio) * 100}%` } : { height: `${(1 - node.ratio) * 100}%` }}>
-          {renderNode(child2)}
-        </div>
-      </div>
+      <SplitContainer node={node} onResize={(id, ratio) => setSplitRoot(current => resizeSplit(current, id, ratio))}>
+        {renderNode(node.children[0])}
+        {renderNode(node.children[1])}
+      </SplitContainer>
     )
   }
 

@@ -3,7 +3,7 @@ import type { WorkspaceCommand } from '../../../shared/session'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useToastStore } from '../stores/useToastStore'
 import type { Project, Session } from '../types'
-import { deletionMessage } from '../utils/sessionCleanup'
+import { removalMessage, removeSessionLabel, sessionCommand } from '../utils/sessionCleanup'
 import { ArchiveIcon, RestoreIcon, TrashIcon } from './icons'
 
 export function WorkspaceSessionActions({ session, project, attached, close, onDone }: {
@@ -20,7 +20,7 @@ export function WorkspaceSessionActions({ session, project, attached, close, onD
   const cancel = useRef<HTMLButtonElement>(null)
   const archived = session.status === 'archived'
   const terminal = session.type === 'quick-terminal'
-  const remove = terminal ? 'Delete terminal' : 'Delete session'
+  const remove = terminal ? 'Close terminal' : removeSessionLabel
   const canAct = !attached || archived
 
   useEffect(() => {
@@ -30,16 +30,12 @@ export function WorkspaceSessionActions({ session, project, attached, close, onD
 
   const commit = async (action: WorkspaceCommand['action']) => {
     if (busy) return
-    const { id, name, status, project_id, worktree_path, branch, type, started_at, last_exited_at } = session
     setBusy(true)
     setError('')
     try {
-      await useSessionStore.getState().manageSession({
-        action, projectPath: project.path,
-        target: { id, name, status, project_id, worktree_path, branch, type, started_at, last_exited_at }
-      })
+      await useSessionStore.getState().manageSession(sessionCommand(action, session, project))
       const message = action === 'archive' ? 'Session moved to Archived.'
-        : action === 'restore' ? 'Restored to Idle.' : terminal ? 'Terminal deleted.' : 'Session deleted.'
+        : action === 'restore' ? 'Restored to Idle.' : terminal ? 'Terminal closed.' : 'Session removed from Sorcerer.'
       useToastStore.getState().addToast(message, 'success')
       onDone()
     } catch (err) {
@@ -60,12 +56,12 @@ export function WorkspaceSessionActions({ session, project, attached, close, onD
       }
     }}>
     <div>
-      {confirm && <strong>{remove} “{session.name}” in {project.name}?</strong>}
-      <p>{!canAct ? 'Close attached terminals before archiving or deleting this session.'
-        : confirm ? deletionMessage(session, project)
-          : archived ? 'Restore to Idle without starting a process.'
-            : 'Archive locally to keep the session, notes and files without committing or pushing.'}</p>
-      {confirm && !terminal && session.worktree_path !== project.path && <code>{session.worktree_path}</code>}
+      {confirm && <strong>{terminal ? 'Close' : 'Remove'} “{project.name} / {session.name}”{!terminal && ' from Sorcerer'}?</strong>}
+      <p>{!canAct ? 'Close attached terminals before archiving or removing this session.'
+        : confirm ? removalMessage(session, project)
+          : archived ? 'Restore to Idle without starting the CLI. Removing this entry keeps your CLI history and files.'
+            : 'Archive keeps this session and its Quick Notes in Sorcerer. Both actions leave CLI history and files intact.'}</p>
+      {confirm && !terminal && session.worktree_path !== project.path && <code>Worktree kept at {session.worktree_path}</code>}
       {error && <p role="alert">{error}</p>}
     </div>
     <div className="workspace-manage-actions" data-confirm={confirm}>
@@ -77,12 +73,12 @@ export function WorkspaceSessionActions({ session, project, attached, close, onD
       )}
       {canAct && !attached && (confirm
         ? <button className="workspace-action workspace-remove" key="confirm" disabled={busy}
-          onClick={e => { if (e.detail < 2) void commit('delete') }}>
-          <TrashIcon />{busy ? 'Deleting…' : remove}
+          onClick={e => { if (e.detail < 2) void commit('remove') }}>
+          <TrashIcon />{busy ? 'Removing…' : remove}
         </button>
         : <button className="workspace-action workspace-remove" key="ask" disabled={busy}
           onClick={() => { setError(''); setConfirm(true) }}>
-          <TrashIcon />Delete…
+          <TrashIcon />{removeSessionLabel}…
         </button>
       )}
     </div>

@@ -505,7 +505,7 @@ async function createWindow(): Promise<void> {
 
             for (const wt of worktrees) {
               if (isShuttingDown) return
-              if (!wt.startsWith(root)) continue
+              if (!wt.startsWith(root) || dbService.isDetachedWorktree(wt)) continue
 
               const hasSession = allSessions.some(
                 (s: any) => s.worktree_path === wt && s.status !== 'deleted'

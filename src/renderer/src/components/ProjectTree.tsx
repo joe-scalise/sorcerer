@@ -820,12 +820,17 @@ function ProjectItem({
               </span>
             </Tooltip>
           )}
-          {!isRenaming && <>
+          {!isRenaming && (
             <button className="tree-item-actions" aria-label={`Actions for ${project.name}`} onClick={handleMoreClick}>
               <MoreHorizontalIcon />
             </button>
+          )}
+          {hasVisibleChildren && (
+            <ChevronIcon className={`tree-chevron ${isExpanded ? 'tree-chevron--open' : ''}`} />
+          )}
+          {!isRenaming && (
             <button
-              className={`tree-item-actions project-create${!hasVisibleChildren ? ' project-create--empty' : ''}`}
+              className="tree-item-actions project-create"
               aria-label={`New session in ${project.name}`}
               title={`New session in ${project.name}`}
               onClick={e => {
@@ -833,13 +838,8 @@ function ProjectItem({
                 openDialog('new-session', project.id)
               }}
             >
-              <PlusIcon />
+              <PlusIcon aria-hidden="true" />
             </button>
-          </>}
-          {hasVisibleChildren && (
-            <ChevronIcon
-              className={`tree-chevron ${isExpanded ? 'tree-chevron--open' : ''}`}
-            />
           )}
         </div>
       </div>

@@ -34,7 +34,7 @@ interface SessionState {
 }
 
 // Project removal cascades in SQLite. Drop the matching live views in one
-// update as well, without running worktree deletion for each session.
+// update as well.
 export function detachSessions(removed: Set<string>) {
   if (!removed.size) return
   const notes = useQuickNotesStore.getState()
@@ -139,24 +139,15 @@ export const useSessionStore = create<SessionState>()(
   },
 
   deleteSession: async (sessionId) => {
-    try {
-      await getApi().session.delete(sessionId)
-
-      await clearDeletedSession(sessionId)
-    } catch (err) {
-      console.error('[session-store] deleteSession failed:', err)
-      if (err instanceof Error && err.message.includes('The session was deleted, but workspace cleanup failed')) {
-        await clearDeletedSession(sessionId)
-      }
-      throw err
-    }
+    await getApi().session.delete(sessionId)
+    await clearDeletedSession(sessionId)
   },
 
   manageSession: async (command) => {
     const id = command.target.id
     try {
       const session = await getApi().session.manage(command)
-      if (command.action === 'delete') {
+      if (command.action === 'remove' || command.action === 'delete') {
         await clearDeletedSession(id)
       } else if (session) {
         get().updateSessionInStore(id, session)
@@ -165,12 +156,8 @@ export const useSessionStore = create<SessionState>()(
         throw new Error('The session is no longer available.')
       }
     } catch (err) {
-      if (err instanceof Error && err.message.includes('The session was deleted, but workspace cleanup failed')) {
-        await clearDeletedSession(id)
-      } else {
-        // Another window may have started, renamed or removed the session.
-        await get().loadSessions()
-      }
+      // Another window may have started, renamed or removed the session.
+      await get().loadSessions()
       throw err
     }
   },

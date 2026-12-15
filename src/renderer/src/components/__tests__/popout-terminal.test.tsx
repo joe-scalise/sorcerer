@@ -15,6 +15,10 @@ const mocks = vi.hoisted(() => ({
   exit: undefined as undefined | ((code: number) => void),
   unsubscribe: vi.fn(),
   scrollback: vi.fn(),
+  syncPanels: vi.fn(),
+  getEntities: vi.fn(async (ids: string[]) => ({
+    sessions: ids.map(id => ({ id, name: id, status: 'active' })), projects: [], agents: []
+  })),
   onFocusPanel: vi.fn((_callback: (id: string) => void) => () => {}),
   onAssignPanel: vi.fn((_callback: (id: string) => void) => () => {}),
   settings: vi.fn(),
@@ -49,10 +53,8 @@ vi.mock('../../api/client', () => ({ getApi: () => ({
     getScrollback: mocks.scrollback, notifySessionUpdated: vi.fn(),
     onFocusPanel: mocks.onFocusPanel, onAssignPanel: mocks.onAssignPanel,
     onThemeUpdate: () => () => {}, onSessionUpdated: () => () => {},
-    syncPanels: vi.fn(), setSelectionTargetReady: vi.fn(),
-    getEntities: async (ids: string[]) => ({
-      sessions: ids.map(id => ({ id, name: id, status: 'active' })), projects: [], agents: []
-    })
+    syncPanels: mocks.syncPanels, setSelectionTargetReady: vi.fn(),
+    getEntities: mocks.getEntities
   },
   terminal: {
     write: mocks.write,
@@ -253,15 +255,53 @@ it.each(['main', 'popout'] as const)('preserves Codex question keys in the %s te
   }
 })
 
+async function choosePanelAction(index: number, label: string) {
+  act(() => host.querySelectorAll<HTMLButtonElement>('[aria-label="Panel actions"]')[index].click())
+  const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === label)!
+  await act(async () => item.click())
+}
+
+it('balances a popout without refetching sessions, resyncing ownership or restarting terminals', async () => {
+  const original = window.location.href
+  window.history.replaceState(null, '', '?popout=terminal:a&windowId=w')
+  try {
+    await act(async () => root.render(<PopoutApp />))
+    await choosePanelAction(0, 'Split Right')
+    await act(async () => mocks.onAssignPanel.mock.lastCall![0]('b'))
+    await choosePanelAction(1, 'Split Right')
+    await act(async () => mocks.onAssignPanel.mock.lastCall![0]('c'))
+    const columns = host.querySelectorAll<HTMLElement>('[role="separator"]')
+    expect(columns).toHaveLength(2)
+    expect(columns[0].getAttribute('aria-valuenow')).toBe('33')
+    expect(columns[1].getAttribute('aria-valuenow')).toBe('50')
+    const terminals = [...host.querySelectorAll('.popout-terminal')]
+    expect(terminals).toHaveLength(3)
+    mocks.getEntities.mockClear()
+    mocks.syncPanels.mockClear()
+    mocks.scrollback.mockClear()
+    act(() => {
+      columns[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    expect(columns[0].getAttribute('aria-valuenow')).toBe('35')
+    await choosePanelAction(1, 'Balance Layout')
+    expect(columns[0].getAttribute('aria-valuenow')).toBe('33')
+    expect(columns[1].getAttribute('aria-valuenow')).toBe('50')
+    expect(mocks.getEntities).not.toHaveBeenCalled()
+    expect(mocks.syncPanels).not.toHaveBeenCalled()
+    expect(mocks.scrollback).not.toHaveBeenCalled()
+    terminals.forEach((element, i) => expect(host.querySelectorAll('.popout-terminal')[i]).toBe(element))
+    await act(async () => host.querySelectorAll<HTMLButtonElement>('.split-panel-close')[1].click())
+    expect(host.querySelector('[role="separator"]')?.getAttribute('aria-valuenow')).toBe('50')
+    expect(mocks.syncPanels).toHaveBeenCalledWith('w', ['a', 'c'])
+  } finally {
+    window.history.replaceState(null, '', original)
+  }
+})
+
 it('targets the requested popout terminal on repeated jumps and while a different pane is maximized', async () => {
   const original = window.location.href
   window.history.replaceState(null, '', '?popout=terminal:a&windowId=w')
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { callback(0); return 1 })
-  const choose = async (index: number, label: string) => {
-    act(() => host.querySelectorAll<HTMLButtonElement>('[aria-label="Panel actions"]')[index].click())
-    const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === label)!
-    await act(async () => item.click())
-  }
   const jump = async (id: string) => {
     await act(async () => mocks.onFocusPanel.mock.lastCall![0](id))
     const focused = host.querySelector('.split-panel--focused')!
@@ -270,12 +310,12 @@ it('targets the requested popout terminal on repeated jumps and while a differen
   }
   try {
     await act(async () => root.render(<PopoutApp />))
-    await choose(0, 'Split Right')
+    await choosePanelAction(0, 'Split Right')
     await act(async () => mocks.onAssignPanel.mock.lastCall![0]('b'))
     await jump('a')
     ;(document.activeElement as HTMLElement).blur()
     await jump('a')
-    await choose(0, 'Maximize')
+    await choosePanelAction(0, 'Maximize')
     await jump('b')
     expect(host.querySelectorAll('.split-panel')).toHaveLength(1)
   } finally {

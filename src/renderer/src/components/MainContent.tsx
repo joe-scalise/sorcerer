@@ -1,4 +1,5 @@
-import { useCallback, useRef, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
+import { SplitContainer } from './SplitContainer'
 import { getApi } from '../api/client'
 import { WorkspaceButton, WorkspaceOverview } from './WorkspaceOverview'
 import { Updates } from './Updates'
@@ -7,7 +8,7 @@ import { useProjectStore } from '../stores/useProjectStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useUIStore, findLeaf, findLeafBySession } from '../stores/useUIStore'
 import { OrphanWorkspaceBanner } from './OrphanWorkspaceBanner'
-import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon, MaximizeIcon, MinimizeIcon, EyeIcon } from './icons'
+import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon, BalanceLayoutIcon, MaximizeIcon, MinimizeIcon, EyeIcon } from './icons'
 import { canExpandPanel } from '../utils/expandPanelLayout'
 import { TerminalView } from './TerminalView'
 import { QuickNotesPanel, parseQuickNotesPanelId } from './QuickNotesPanel'
@@ -266,52 +267,6 @@ function TerminalPanel({ session, agent, isFocused = true, isFocusOverlay }: {
   return <TerminalView sessionId={activeItem.id} pid={activeItem.pid} isFocused={isFocused} isFocusOverlay={isFocusOverlay} />
 }
 
-function SplitDivider({ direction, onDrag }: { direction: 'horizontal' | 'vertical'; onDrag: (ratio: number) => void }) {
-  const dividerRef = useRef<HTMLDivElement>(null)
-  const isDragging = useRef(false)
-  const containerRef = useRef<HTMLElement | null>(null)
-
-  const onMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault()
-    isDragging.current = true
-    containerRef.current = (e.currentTarget as HTMLElement).parentElement
-    document.body.style.cursor = direction === 'horizontal' ? 'col-resize' : 'row-resize'
-    document.body.style.userSelect = 'none'
-  }, [direction])
-
-  useEffect(() => {
-    const onMouseMove = (e: MouseEvent) => {
-      if (!isDragging.current || !containerRef.current) return
-      const rect = containerRef.current.getBoundingClientRect()
-      if (direction === 'horizontal') {
-        onDrag((e.clientX - rect.left) / rect.width)
-      } else {
-        onDrag((e.clientY - rect.top) / rect.height)
-      }
-    }
-    const onMouseUp = () => {
-      if (!isDragging.current) return
-      isDragging.current = false
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-    }
-    window.addEventListener('mousemove', onMouseMove)
-    window.addEventListener('mouseup', onMouseUp)
-    return () => {
-      window.removeEventListener('mousemove', onMouseMove)
-      window.removeEventListener('mouseup', onMouseUp)
-    }
-  }, [direction, onDrag])
-
-  return (
-    <div
-      ref={dividerRef}
-      className={`split-divider split-divider--${direction}`}
-      onMouseDown={onMouseDown}
-    />
-  )
-}
-
 function PanelHeaderInfo({ session, agent }: { session?: Session; agent?: Agent }) {
   const { projects } = useProjectStore()
   if (agent) {
@@ -396,7 +351,7 @@ function FocusModeOverlay({
 }
 
 function SplitNodeView({ node }: { node: SplitNode }) {
-  const { splitRoot, focusedPanelId, setFocusedPanel, closePanel, setSplitRatio, setPanelSession, splitRight, splitDown, expandPanel, maximizedPanelId, toggleMaximizePanel, spotlightMode, toggleSpotlightMode } = useUIStore()
+  const { splitRoot, focusedPanelId, setFocusedPanel, closePanel, setSplitRatio, setPanelSession, splitRight, splitDown, expandPanel, balanceLayout, maximizedPanelId, toggleMaximizePanel, spotlightMode, toggleSpotlightMode } = useUIStore()
   const { sessions, setActiveSession, deleteSession, createQuickTerminal, addLocalSession } = useSessionStore()
   const { agents: agentsList } = useAgentStore()
 
@@ -573,21 +528,24 @@ function SplitNodeView({ node }: { node: SplitNode }) {
     if (panelMenuItems.length > 0) {
       panelMenuItems.push({ type: 'separator' })
     }
-    panelMenuItems.push(
-      {
-        label: 'Expand horizontally',
-        icon: <ExpandHorizontalIcon />,
-        disabled: !canExpandPanel(splitRoot, node.id, 'horizontal'),
-        action: () => expandPanel(node.id, 'horizontal')
-      },
-      {
-        label: 'Expand vertically',
-        icon: <ExpandVerticalIcon />,
-        disabled: !canExpandPanel(splitRoot, node.id, 'vertical'),
-        action: () => expandPanel(node.id, 'vertical')
-      },
-      { type: 'separator' }
-    )
+    if (splitRoot?.type === 'split') {
+      panelMenuItems.push(
+        {
+          label: 'Expand horizontally',
+          icon: <ExpandHorizontalIcon />,
+          disabled: !canExpandPanel(splitRoot, node.id, 'horizontal'),
+          action: () => expandPanel(node.id, 'horizontal')
+        },
+        {
+          label: 'Expand vertically',
+          icon: <ExpandVerticalIcon />,
+          disabled: !canExpandPanel(splitRoot, node.id, 'vertical'),
+          action: () => expandPanel(node.id, 'vertical')
+        },
+        { label: 'Balance Layout', icon: <BalanceLayoutIcon />, action: balanceLayout },
+        { type: 'separator' }
+      )
+    }
     panelMenuItems.push(
       {
         label: spotlightMode ? 'Turn off Spotlight' : 'Spotlight',
@@ -673,30 +631,11 @@ function SplitNodeView({ node }: { node: SplitNode }) {
     )
   }
 
-  // Branch node — render children with divider
-  const [child1, child2] = node.children
   return (
-    <div className={`split-container split-container--${node.direction}`}>
-      <div
-        className="split-pane"
-        style={node.direction === 'horizontal'
-          ? { width: `${node.ratio * 100}%` }
-          : { height: `${node.ratio * 100}%` }
-        }
-      >
-        <SplitNodeView node={child1} />
-      </div>
-      <SplitDivider direction={node.direction} onDrag={(ratio) => setSplitRatio(node.id, ratio)} />
-      <div
-        className="split-pane"
-        style={node.direction === 'horizontal'
-          ? { width: `${(1 - node.ratio) * 100}%` }
-          : { height: `${(1 - node.ratio) * 100}%` }
-        }
-      >
-        <SplitNodeView node={child2} />
-      </div>
-    </div>
+    <SplitContainer node={node} onResize={setSplitRatio}>
+      <SplitNodeView node={node.children[0]} />
+      <SplitNodeView node={node.children[1]} />
+    </SplitContainer>
   )
 }
 

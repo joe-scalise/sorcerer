@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const mockedHome = vi.hoisted(() => ({ path: '' }))
 vi.mock('os', () => ({ default: { homedir: () => mockedHome.path } }))
 import { WorktreeService } from '../worktree-service'
+import { DatabaseService } from '../database-service'
 import { deleteSession, manageWorkspaceSession, landOnMain, syncWorktrees, type HandlerServices } from '../../ipc/shared-handlers'
 
 const tempRoot = path.resolve(process.env.TEMP || process.env.TMP || process.cwd())
@@ -72,6 +73,7 @@ describe('worktree data preservation', { timeout: 30_000 }, () => {
     const db = {
       getProject: () => ({ path: folder, name: 'Custom label' }),
       listSessions: () => [],
+      isDetachedWorktree: () => false,
       addSession: vi.fn()
     }
     expect(await syncWorktrees({ db } as unknown as HandlerServices, 'a')).toEqual({ created: 1, removed: 0 })
@@ -224,36 +226,92 @@ describe('worktree data preservation', { timeout: 30_000 }, () => {
     expect(await git.revparse(['main'])).not.toBe(await git.revparse(['origin/main']))
   })
 
-  it.each(['Workspace', 'sidebar'])('%s only deletes the confirmed checkout and protects files changed during the backup', async source => {
+  it.each(['remove', 'delete', 'legacy'] as const)('%s leaves an isolated checkout and its Git history intact across sync', async action => {
     const created = await createChangedBranch()
-    const target = { id: 's', project_id: 'p', name: 'feature', status: 'idle' as const, worktree_path: created.worktreePath, branch: created.branch }
-    const db = {
-      getSession: () => target, getProject: () => ({ path: project }),
-      listProjects: () => [{ path: project }], listSessionLocations: () => [target], removeSession: vi.fn()
+    const db = new DatabaseService()
+    await db.ensureReady()
+    try {
+      db.addProject('p', 'Project', project)
+      const target = db.addSession({
+        id: 's', project_id: 'p', name: 'feature', status: 'idle',
+        worktree_path: created.worktreePath, branch: created.branch
+      })
+      const git = simpleGit(created.worktreePath)
+      await git.checkoutLocalBranch('new-owner')
+      fs.writeFileSync(path.join(created.worktreePath, '.gitignore'), 'ignored.txt\n')
+      fs.writeFileSync(path.join(created.worktreePath, 'ignored.txt'), 'private')
+      await git.add('.gitignore')
+      fs.writeFileSync(path.join(created.worktreePath, 'file.txt'), 'unsaved changes')
+      fs.writeFileSync(path.join(created.worktreePath, 'new.txt'), 'untracked')
+      const before = await git.raw(['status', '--porcelain', '--ignored'])
+      const head = await git.revparse(['HEAD'])
+      const services = { db, pty: { isRunning: () => false }, worktree: service } as unknown as HandlerServices
+      const push = vi.spyOn(service, 'pushBranch')
+      const commit = vi.spyOn(service, 'autoCommit')
+      const remove = vi.spyOn(service, 'remove')
+      if (action === 'legacy') await deleteSession(services, target.id)
+      else await manageWorkspaceSession(services, { action, target, projectPath: project })
+      expect(db.getSession('s')).toBeUndefined()
+      expect(db.isDetachedWorktree(created.worktreePath)).toBe(true)
+      expect(await syncWorktrees(services, 'p')).toEqual({ created: 0, removed: 0 })
+      expect(db.listSessions()).toEqual([])
+      expect(commit).not.toHaveBeenCalled()
+      expect(push).not.toHaveBeenCalled()
+      expect(remove).not.toHaveBeenCalled()
+      expect(await git.revparse(['HEAD'])).toBe(head)
+      expect(await git.revparse([created.branch])).toBe(head)
+      expect(await git.raw(['status', '--porcelain', '--ignored'])).toBe(before)
+      expect(fs.readFileSync(path.join(created.worktreePath, 'file.txt'), 'utf8')).toBe('unsaved changes')
+      expect(fs.readFileSync(path.join(created.worktreePath, 'ignored.txt'), 'utf8')).toBe('private')
+    } finally {
+      db.close()
     }
-    const services = { db, pty: { isRunning: () => false }, worktree: service } as unknown as HandlerServices
-    const run = () => source === 'sidebar'
-      ? deleteSession(services, target.id)
-      : manageWorkspaceSession(services, { action: 'delete', target: { ...target }, projectPath: project })
-    const git = simpleGit(created.worktreePath)
-    const file = path.join(created.worktreePath, 'file.txt')
-    await git.checkoutLocalBranch('new-owner')
-    await expect(run()).rejects.toThrow('original worktree')
-    expect(db.removeSession).not.toHaveBeenCalled()
-    await git.checkout(created.branch)
-    const push = vi.spyOn(service, 'pushBranch').mockImplementationOnce(async () => {
-      fs.writeFileSync(file, 'new changes\n')
-      return { pushed: false }
-    })
-    await expect(run()).rejects.toThrow('changed while saving')
-    expect(db.removeSession).not.toHaveBeenCalled()
-    expect(fs.readFileSync(file, 'utf8')).toBe('new changes\n')
-    push.mockRestore()
-    await run()
-    expect(db.removeSession).toHaveBeenCalledOnce()
-    expect(fs.existsSync(created.worktreePath)).toBe(false)
-    expect(await simpleGit(project).show([created.branch + ':file.txt'])).toContain('new changes')
-  }, 30_000)
+  })
+
+  it('leaves notes on a missing worktree for the user to review before removal', async () => {
+    const db = new DatabaseService()
+    await db.ensureReady()
+    try {
+      db.addProject('p', 'Project', project)
+      const folder = path.join(service.getWorkspacesRoot(), 'repo')
+      fs.mkdirSync(folder, { recursive: true })
+      const target = db.addSession({
+        id: 's', project_id: 'p', name: 'Offline', status: 'idle', branch: 'main',
+        worktree_path: path.join(folder, 'offline')
+      })
+      db.saveQuickNote('note', 's', 'session', 'Keep until confirmed')
+      const services = { db, pty: { isRunning: () => false }, worktree: service } as unknown as HandlerServices
+      expect(await syncWorktrees(services, 'p')).toEqual({ created: 0, removed: 0 })
+      expect(db.getQuickNote('s', 'session')?.content).toBe('Keep until confirmed')
+      await manageWorkspaceSession(services, { action: 'remove', target, projectPath: project })
+      expect(db.getQuickNote('s', 'session')).toBeUndefined()
+      expect(db.getSession('s')).toBeUndefined()
+    } finally {
+      db.close()
+    }
+  })
+
+  it('does not recreate an entry when a kept conversation is reimported as a direct project', async () => {
+    const { branch, worktreePath } = await createChangedBranch()
+    const db = new DatabaseService()
+    await db.ensureReady()
+    try {
+      db.addProject('p', 'Project', project)
+      db.addProject('linked', 'Import', worktreePath)
+      const data = { name: 'Work', status: 'idle', branch, worktree_path: worktreePath }
+      const target = db.addSession({ ...data, id: 's', project_id: 'p' })
+      const services = { db, pty: { isRunning: () => false }, worktree: service } as unknown as HandlerServices
+      await manageWorkspaceSession(services, { action: 'remove', target, projectPath: project })
+      const direct = db.addSession({ ...data, id: 'imported', project_id: 'linked' })
+      expect(await syncWorktrees(services, 'p')).toEqual({ created: 0, removed: 0 })
+      expect(db.listSessions().map(row => row.id)).toEqual(['imported'])
+      await manageWorkspaceSession(services, { action: 'remove', target: direct, projectPath: worktreePath })
+      expect(await syncWorktrees(services, 'p')).toEqual({ created: 0, removed: 0 })
+      expect(db.listSessions()).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
 
   it('does not force Git to remove a worktree with a last-second edit', async () => {
     const { worktreePath } = await createChangedBranch()
@@ -263,32 +321,13 @@ describe('worktree data preservation', { timeout: 30_000 }, () => {
     expect(fs.readFileSync(file, 'utf8')).toBe('Unsaved after the final status check')
   })
 
-  it('keeps the workspace and branch when saving session deletion fails', async () => {
-    const created = await createChangedBranch()
-    const db = { getSession: () => ({ project_id: 'p', worktree_path: created.worktreePath, branch: created.branch }), getProject: () => ({ path: project }), listProjects: () => [{ path: project }], listSessionLocations: () => [], removeSession: vi.fn(() => { throw new Error('unable to open database file') }) }
-    const pty = { isRunning: () => false }
-    await expect(deleteSession({ db, pty, worktree: service } as unknown as HandlerServices, 's')).rejects.toThrow('workspace and branch were kept')
-    expect(fs.existsSync(created.worktreePath)).toBe(true)
-    expect(await simpleGit(project).revparse([created.branch])).toBeTruthy()
-  })
-
-  it('removes the workspace only after saving the deletion and keeps the branch', async () => {
-    const created = await createChangedBranch()
-    const db = { getSession: () => ({ project_id: 'p', worktree_path: created.worktreePath, branch: created.branch }), getProject: () => ({ path: project }), listProjects: () => [{ path: project }], listSessionLocations: () => [], removeSession: vi.fn(() => expect(fs.existsSync(created.worktreePath)).toBe(true)) }
-    const pty = { isRunning: () => false }
-    await deleteSession({ db, pty, worktree: service } as unknown as HandlerServices, 's')
-    expect(db.removeSession).toHaveBeenCalledOnce()
-    expect(fs.existsSync(created.worktreePath)).toBe(false)
-    expect(await simpleGit(project).revparse([created.branch])).toBeTruthy()
-  })
-
-  it('refuses to delete the running app workspace before stopping its session', async () => {
+  it('keeps a running CLI in the app workspace during session removal', async () => {
     const created = await createChangedBranch()
     const cwd = vi.spyOn(process, 'cwd').mockReturnValue(created.worktreePath)
     const pty = { isRunning: vi.fn(() => true), killSessionAndWait: vi.fn() }
-    const db = { getSession: () => ({ project_id: 'p', worktree_path: created.worktreePath, branch: created.branch }), getProject: () => ({ path: project }), removeSession: vi.fn() }
+    const db = { getSession: () => ({ id: 's', project_id: 'p', worktree_path: created.worktreePath, branch: created.branch }), removeSession: vi.fn() }
     try {
-      await expect(deleteSession({ db, pty, worktree: service } as unknown as HandlerServices, 's')).rejects.toThrow('running from this workspace')
+      await expect(deleteSession({ db, pty, worktree: service } as unknown as HandlerServices, 's')).rejects.toThrow('Exit the CLI')
       expect(pty.killSessionAndWait).not.toHaveBeenCalled()
       expect(db.removeSession).not.toHaveBeenCalled()
     } finally { cwd.mockRestore() }

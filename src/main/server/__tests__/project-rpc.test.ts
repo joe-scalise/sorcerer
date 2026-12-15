@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import os from 'os'
 import path from 'node:path'
 import { simpleGit } from 'simple-git'
@@ -172,6 +172,33 @@ it.each(['desktop', 'browser'])('awaits one new project when importing two %s co
   expect(db.listSessions(project.id)).toHaveLength(2)
   const remaining = await remote.session.scanImports(project.id)
   expect(remaining).toMatchObject([{ projectId: project.id, willCreateProject: false, providerSessionId: ids[2] }])
+})
+
+it.each(['desktop', 'browser'])('removes only Sorcerer data for a %s CLI import', async transport => {
+  const folder = path.join(directory, 'project')
+  const thread = randomUUID()
+  const dir = path.join(directory, '.copilot', 'session-state', thread)
+  await mkdir(folder)
+  await mkdir(dir, { recursive: true })
+  const file = path.join(dir, 'events.jsonl')
+  const transcript = JSON.stringify({ type: 'session.start', data: { sessionId: thread, context: { cwd: folder } } })
+  await writeFile(file, transcript)
+  const [target] = await remote.session.import(['copilot:' + thread])
+  await ipc('quick-notes:save', 'note', target.id, 'session', 'local notes')
+  expect(db.getQuickNote(target.id, 'session')?.content).toBe('local notes')
+  const command = { action: 'remove' as const, target, projectPath: folder }
+  if (transport === 'desktop') await ipc('session:manage', command)
+  else await remote.session.manage(command)
+  expect(db.getSession(target.id)).toBeUndefined()
+  expect(db.getQuickNote(target.id, 'session')).toBeUndefined()
+  await ipc('quick-notes:save', 'note', target.id, 'session', 'late autosave')
+  expect(db.getQuickNote(target.id, 'session')).toBeUndefined()
+  expect(await readFile(file, 'utf8')).toBe(transcript)
+  expect(await remote.session.scanImports(target.project_id)).toMatchObject([{ providerSessionId: thread }])
+  const [again] = await remote.session.import(['copilot:' + thread])
+  expect(again.id).not.toBe(target.id)
+  expect(again.provider_session_id).toBe(thread)
+  expect(db.getQuickNote(again.id, 'session')).toBeUndefined()
 })
 
 it('uses the same project IDs and Git state for desktop and browser session creation', async () => {

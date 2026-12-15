@@ -102,6 +102,23 @@ describe('contextual creation', () => {
     expect(useUIStore.getState().contextMenu?.type).toBe('projects-header')
   })
 
+  it('keeps New session last and separate from the folder toggle as sessions are added', () => {
+    act(() => root.render(<ProjectTree />))
+    const create = host.querySelector<HTMLButtonElement>('[aria-label="New session in Alpha"]')!
+    const lastAction = () => host.querySelector('.project-actions')?.lastElementChild
+    expect(lastAction()).toBe(create)
+    act(() => useSessionStore.setState({ sessions: [session('first')] }))
+
+    for (const expanded of [false, true]) {
+      if (expanded) click('[data-project-id="a"] .tree-label')
+      expect(lastAction()).toBe(create)
+      act(() => create.click())
+      expect(useUIStore.getState()).toMatchObject({ activeDialog: 'new-session', dialogTargetId: 'a' })
+      expect(useUIStore.getState().expandedProjects.has('a')).toBe(expanded)
+      act(() => useUIStore.getState().closeDialog())
+    }
+  })
+
   it('preserves the original project row and reveals its group after re-adding its folder', async () => {
     vi.stubGlobal('requestAnimationFrame', vi.fn())
     const projects = [project, second]

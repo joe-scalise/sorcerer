@@ -156,12 +156,40 @@ describe('atomic database persistence', () => {
   it('restores an in-memory session when saving its deletion fails', () => {
     db.addProject('p', 'Project', '/test-project')
     db.addSession({ id: 's', project_id: 'p', name: 'Session', branch: 'branch', worktree_path: '/test-worktree' })
+    db.saveQuickNote('note', 's', 'session', 'must survive')
     vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw new Error('disk failure') })
-    expect(() => db.removeSession('s')).toThrow('disk failure')
+    expect(() => db.removeSession('s', '/test-worktree')).toThrow('disk failure')
+    expect(db.getQuickNote('s', 'session')?.content).toBe('must survive')
+    expect(db.isDetachedWorktree('/test-worktree')).toBe(false)
     expect(db.getSession('s')).toBeDefined()
     vi.restoreAllMocks()
     db.setSetting('later-save', 'value')
     expect(db.getSession('s')).toBeDefined()
+  })
+
+  it('remembers detached checkouts through restarts and imports until a new checkout takes the path', async () => {
+    const worktree = path.join(mockedHome.path, '.sorcerer', 'workspaces', 'repo', 'Mixed Case')
+    const variant = process.platform === 'win32' ? worktree.toUpperCase().replaceAll('\\', '/') : worktree + '/.'
+    db.addProject('p', 'Project', '/repo')
+    const session = { project_id: 'p', name: 'Session', branch: 'branch', worktree_path: worktree, status: 'idle' }
+    db.addSession({ ...session, id: 's' })
+    db.saveQuickNote('note', 's', 'session', 'local note')
+    db.saveQuickNote('other', 's', 'agent', 'agent note')
+    db.removeSession('s', worktree)
+    db.close()
+    db = new DatabaseService({ recoverOnStartup: true })
+    await db.ensureReady()
+    expect(db.getSession('s')).toBeUndefined()
+    expect(db.getQuickNote('s', 'session')).toBeUndefined()
+    expect(db.getQuickNote('s', 'agent')?.content).toBe('agent note')
+    expect(db.isDetachedWorktree(variant)).toBe(true)
+    expect(db.isDetachedWorktree(worktree + '-other')).toBe(false)
+    db.addSession({ ...session, id: 'shell', type: 'quick-terminal' })
+    expect(db.isDetachedWorktree(worktree)).toBe(true)
+    db.addSession({ ...session, id: 'reimport' })
+    expect(db.isDetachedWorktree(worktree)).toBe(true)
+    db.addSession({ ...session, id: 'new' }, { createdWorktree: true })
+    expect(db.isDetachedWorktree(worktree)).toBe(false)
   })
 
   it('leaves the saved database untouched if exporting fails', async () => {
