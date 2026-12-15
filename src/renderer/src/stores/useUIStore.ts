@@ -275,23 +275,33 @@ const setStorage = {
 
 // --- Store ---
 
+let dialogCloseTimer: ReturnType<typeof setTimeout> | undefined
+
 export const useUIStore = create<UIState>()(
   persist(
     (set, get) => ({
       activeDialog: null,
       dialogTargetId: null,
       dialogClosing: false,
-      openDialog: (type, targetId) => set({
-        activeDialog: type,
-        dialogTargetId: targetId ?? null,
-        dialogClosing: false,
-        contextMenu: null
-      }),
+      openDialog: (type, targetId) => {
+        // A previous dialog's exit animation must never dismiss its replacement.
+        clearTimeout(dialogCloseTimer)
+        dialogCloseTimer = undefined
+        set({
+          activeDialog: type,
+          dialogTargetId: targetId ?? null,
+          dialogClosing: false,
+          contextMenu: null
+        })
+      },
       closeDialog: () => {
-        set({ dialogClosing: true })
-        setTimeout(() => {
+        const { activeDialog, dialogClosing } = get()
+        if (!activeDialog || dialogClosing) return
+        dialogCloseTimer = setTimeout(() => {
+          dialogCloseTimer = undefined
           set({ activeDialog: null, dialogTargetId: null, dialogClosing: false })
         }, 150)
+        set({ dialogClosing: true })
       },
 
       contextMenu: null,
