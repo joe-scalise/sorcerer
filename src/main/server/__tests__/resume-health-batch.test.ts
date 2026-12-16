@@ -33,9 +33,10 @@ it('includes matching siblings outside the batch and excludes other providers, t
   sessions[3].status = 'archived'
   sessions[4].status = 'deleted'
   sessions[5].worktree_path = process.cwd().toUpperCase().replaceAll('\\', '/')
-  const [missing, direct, terminal] = await getSessionResumeHealthBatch(services, ['missing', '0', '2'])
+  const [missing, direct, deprecated, terminal] = await getSessionResumeHealthBatch(services, ['missing', '0', '1', '2'])
   expect(missing?.reason).toBe('Session not found.')
   expect(direct?.canResume).toBe(false)
+  expect(deprecated).toMatchObject({ canResume: false, level: 'warning', deprecated: true })
   expect(terminal?.canResume).toBe(true)
   sessions.pop()
   const [alone, archived] = await getSessionResumeHealthBatch(services, ['0', '3'])

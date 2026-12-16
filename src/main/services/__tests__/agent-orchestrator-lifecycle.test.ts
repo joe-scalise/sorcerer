@@ -4,11 +4,16 @@ import type { PTYService } from '../pty-service'
 
 vi.mock('electron', () => ({}))
 vi.mock('fs', () => ({ default: { mkdirSync: vi.fn() } }))
-vi.mock('../../ipc/shared-handlers', () => ({ ensureProviderTrust: vi.fn() }))
+vi.mock('../../ipc/shared-handlers', () => ({ ensureProviderTrust: vi.fn(), collectProviderExcludeIds: () => new Set<string>() }))
 vi.mock('../provider-registry', () => ({ resolveLaunchModel: () => 'test-model' }))
-vi.mock('../provider-runners', () => ({
-  getProviderRunner: () => ({ getArgs: () => [], resolveBinary: () => 'test-agent', getEnv: () => ({}) })
-}))
+vi.mock('../provider-runners', () => {
+  const runner = { getArgs: () => [], resolveBinary: () => 'test-agent', getEnv: () => ({}) }
+  return {
+    getProviderRunner: () => runner,
+    findProviderRunner: () => runner,
+    requireProviderRunner: () => runner
+  }
+})
 
 import { AgentOrchestrator } from '../agent-orchestrator'
 

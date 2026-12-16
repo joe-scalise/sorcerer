@@ -19,8 +19,8 @@ import fs from 'fs'
 import { DatabaseService } from './database-service'
 import { PTYService } from './pty-service'
 import { persistTerminalLaunch } from './terminal-launch'
-import { ensureProviderTrust } from '../ipc/shared-handlers'
-import { getProviderRunner } from './provider-runners'
+import { collectProviderExcludeIds, ensureProviderTrust } from '../ipc/shared-handlers'
+import { findProviderRunner, requireProviderRunner } from './provider-runners'
 import { resolveLaunchModel } from './provider-registry'
 
 interface RunningAgent {
@@ -149,18 +149,18 @@ export class AgentOrchestrator {
 
   private async launchAgent(agent: any, schedule: ReturnType<typeof setInterval>): Promise<void> {
     const agentId = agent.id as string
+    const providerId = (agent.provider as string) || 'claude'
+    const runner = requireProviderRunner(providerId)
     const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
     fs.mkdirSync(cwd, { recursive: true })
 
-    const providerId = (agent.provider as string) || 'claude'
     const resolvedModel = await resolveLaunchModel(this.db, providerId, agent.model as string)
     if (this.pollInterval !== schedule || this.pty.launchesBlocked || this.pty.isRunning(agentId) || !this.db.getAgent(agentId)) return
-    const runner = getProviderRunner(providerId)
 
     ensureProviderTrust(providerId, cwd)
 
     const hasHistory = this.db.getLatestAgentRun(agentId) !== undefined
-    
+
     const args = runner.getArgs({
       mission: agent.mission as string,
       systemPrompt: agent.system_prompt as string,
@@ -170,14 +170,25 @@ export class AgentOrchestrator {
       model: resolvedModel
     })
 
-    let providerSessionId: string | undefined
+    let providerSessionId: string | null | undefined
     if (runner.sessionBackend) {
-      const plan = agent.provider_session_id
-        ? runner.sessionBackend.resume(agent.provider_session_id, cwd)
-        : await runner.sessionBackend.fresh()
+      let plan: Awaited<ReturnType<NonNullable<typeof runner.sessionBackend>['fresh']>>
+      if (agent.provider_session_id) {
+        plan = runner.sessionBackend.resume(agent.provider_session_id, cwd)
+      } else if (hasHistory && runner.sessionBackend.capture) {
+        const excludeIds = collectProviderExcludeIds(this.db, providerId, agentId)
+        const capturedId = runner.sessionBackend.capture({
+          cwd,
+          startedAt: (agent.last_run_at as number | null | undefined) ?? (agent.created_at as number | null | undefined) ?? null,
+          excludeIds
+        })
+        plan = runner.sessionBackend.resume(capturedId, cwd)
+      } else {
+        plan = await runner.sessionBackend.fresh()
+      }
       if (this.pollInterval !== schedule || this.pty.launchesBlocked || this.pty.isRunning(agentId) || !this.db.getAgent(agentId)) return
       args.push(...plan.args)
-      providerSessionId = plan.id
+      providerSessionId = plan.id ?? null
     }
 
     const startedAt = Math.floor(Date.now() / 1000)
@@ -258,8 +269,24 @@ export class AgentOrchestrator {
     const outputChanged = hasNewFindings
 
     // ── Action layer ───────────────────────────────────────────
-    // Update agent status
-    this.db.updateAgent(agentId, { status: 'idle', pid: null, last_run_at: completedAt })
+    // Update agent status (and capture runtime-allocated conversation IDs)
+    const updates: Parameters<DatabaseService['updateAgent']>[1] = { status: 'idle', pid: null, last_run_at: completedAt }
+    if (agent && !agent.provider_session_id) {
+      const providerId = (agent.provider as string) || 'claude'
+      const backend = findProviderRunner(providerId)?.sessionBackend
+      if (backend?.capture) {
+        const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+        const capturedId = backend.capture({
+          cwd,
+          startedAt,
+          excludeIds: collectProviderExcludeIds(this.db, providerId, agentId)
+        })
+        if (capturedId) {
+          updates.provider_session_id = capturedId
+        }
+      }
+    }
+    this.db.updateAgent(agentId, updates)
     this.notifyRenderer('agent:restarted', agentId, 'idle', null)
 
     if (isError) {

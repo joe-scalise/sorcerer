@@ -16,7 +16,7 @@ import { DatabaseService } from '../services/database-service'
 import { projectPathKey } from '../services/project-path'
 import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
-import { getProviderRunner, getProviderRunners } from '../services/provider-runners'
+import { findProviderRunner, getProviderRunners, isDeprecatedProvider, requireProviderRunner } from '../services/provider-runners'
 import { getDefaultProviderId, listProviders as listProviderRegistry, refreshProviders as refreshProviderRegistry, resolveLaunchModel } from '../services/provider-registry'
 import { isSafeAutomaticallyAdvertisedIpv4 } from '../server/remote-network'
 
@@ -457,6 +457,33 @@ export function canRecoverSessionByCwd(db: DatabaseService, session: any): boole
   return canRecoverInDirectory(indexSessionDirectories(db), session)
 }
 
+export function collectProviderExcludeIds(
+  db: Partial<Pick<DatabaseService, 'listSessions' | 'listAgents'>>,
+  provider: string,
+  excludeEntityId?: string
+): Set<string> {
+  const excluded = new Set<string>()
+  if (typeof db.listSessions === 'function') {
+    for (const s of db.listSessions()) {
+      if (!s || s.status === 'deleted' || s.id === excludeEntityId) continue
+      if (((s.provider as string) || 'claude') !== provider) continue
+      if (typeof s.provider_session_id === 'string' && s.provider_session_id) {
+        excluded.add(s.provider_session_id)
+      }
+    }
+  }
+  if (typeof db.listAgents === 'function') {
+    for (const a of db.listAgents()) {
+      if (!a || a.id === excludeEntityId) continue
+      if (((a.provider as string) || 'claude') !== provider) continue
+      if (typeof a.provider_session_id === 'string' && a.provider_session_id) {
+        excluded.add(a.provider_session_id)
+      }
+    }
+  }
+  return excluded
+}
+
 // Sidebar checks share a snapshot only within this request. Resume itself
 // always rechecks the current session and its siblings before launching.
 export async function getSessionResumeHealthBatch(
@@ -549,14 +576,82 @@ export async function getSessionResumeHealth(
     return { canResume: true, level: 'ok', reason: null, guidance: [] }
   }
 
-  const sessionBackend = getProviderRunner(provider).sessionBackend
-  if (sessionBackend) {
-    const valid = sessionBackend.validate(session.provider_session_id, cwd)
-    if (workspace) return valid ? checkRecordedBranch(cwd, session.branch, workspace.branches) : unconfirmedConversation()
+  if (isDeprecatedProvider(provider)) {
     return {
-      canResume: valid, level: valid ? 'ok' : 'warning',
-      reason: valid ? null : `${sessionBackend.label} is missing or does not match this working directory.`,
-      guidance: valid ? [] : ['Import the intended conversation or start a new session. Sign in to the provider CLI if the first launch did not complete.']
+      canResume: false,
+      level: 'warning',
+      deprecated: true,
+      reason: 'Gemini CLI has been deprecated in Sorcerer. Create a new session with Antigravity CLI instead.',
+      guidance: [
+        'Archive or delete this legacy session once you no longer need its notes or history.',
+        'Start a new session with Antigravity CLI for active work.'
+      ]
+    }
+  }
+
+  const sessionBackend = findProviderRunner(provider)?.sessionBackend
+  if (sessionBackend) {
+    if (session.provider_session_id) {
+      const valid = sessionBackend.validate(session.provider_session_id, cwd)
+      if (workspace) return valid ? checkRecordedBranch(cwd, session.branch, workspace.branches) : unconfirmedConversation()
+      return {
+        canResume: valid,
+        level: valid ? 'ok' : 'warning',
+        reason: valid ? null : `${sessionBackend.label} is missing or does not match this working directory.`,
+        guidance: valid ? [] : ['Import the intended conversation or start a new session. Sign in to the provider CLI if the first launch did not complete.']
+      }
+    }
+
+    if (sessionBackend.capture) {
+      if (workspace) return unconfirmedConversation()
+      const excludeIds = collectProviderExcludeIds(db, provider, sessionId)
+      const capturedId = sessionBackend.capture({
+        cwd,
+        startedAt: (session.started_at as number | null | undefined) ?? (session.created_at as number | null | undefined) ?? null,
+        excludeIds
+      })
+      if (capturedId) {
+        const current = db.getSession(sessionId)
+        if (current && !current.provider_session_id && current.started_at === session.started_at) {
+          const now = Math.floor(Date.now() / 1000)
+          db.updateSession(sessionId, {
+            provider_session_id: capturedId,
+            provider_session_source: 'cwd-capture',
+            provider_session_captured_at: now,
+            provider_session_validated_at: now,
+            resume_status: 'ready',
+            resume_reason: null
+          })
+        }
+        return { canResume: true, level: 'ok', reason: null, guidance: [] }
+      }
+
+      if ((session.resume_status as string | undefined) === 'launching' || pty?.isRunning?.(sessionId)) {
+        return {
+          canResume: false,
+          level: 'warning',
+          reason: (session.resume_reason as string | undefined) || `${sessionBackend.label} identity is still being captured.`,
+          guidance: [
+            `Keep the session running until Sorcerer captures the ${sessionBackend.label}.`,
+            'If the session already ended, import the intended conversation or start a new session.'
+          ]
+        }
+      }
+
+      return {
+        canResume: false,
+        level: 'warning',
+        reason: (session.resume_reason as string | undefined) || `${sessionBackend.label} is missing or could not be uniquely identified for this working directory.`,
+        guidance: ['Import the intended conversation or start a new session. Sign in to the provider CLI if the first launch did not complete.']
+      }
+    }
+
+    if (workspace) return unconfirmedConversation()
+    return {
+      canResume: false,
+      level: 'warning',
+      reason: `${sessionBackend.label} is missing or does not match this working directory.`,
+      guidance: ['Import the intended conversation or start a new session. Sign in to the provider CLI if the first launch did not complete.']
     }
   }
 
@@ -633,19 +728,6 @@ export async function getSessionResumeHealth(
     }
   }
 
-  if (provider === 'gemini') {
-    return {
-      canResume: false,
-      level: 'warning',
-      restartOnly: true,
-      reason: 'Gemini CLI sessions are restart-only in Sorcerer right now; there is no provider-backed resume identity.',
-      guidance: [
-        'Use New Session to continue working in the same project.',
-        'Keep long-running work in a single live session if you need continuity until Sorcerer adds Gemini resume support.'
-      ]
-    }
-  }
-
   if (provider === 'opencode') {
     return {
       canResume: false,
@@ -656,6 +738,15 @@ export async function getSessionResumeHealth(
         'Use New Session to continue working in the same project.',
         'Keep long-running work in a single live session if you need continuity until Sorcerer adds OpenCode resume support.'
       ]
+    }
+  }
+
+  if (!findProviderRunner(provider)) {
+    return {
+      canResume: false,
+      level: 'warning',
+      reason: `Provider "${provider}" is not supported in this version of Sorcerer.`,
+      guidance: ['Archive or delete this session and start a new session with a supported provider.']
     }
   }
 
@@ -686,12 +777,14 @@ export function getSessionDiagnostics(
     provider === 'claude'
       ? (session.claude_session_id as string | null | undefined) || null
       : (session.provider_session_id as string | null | undefined) || null
-  const providerThreadLabel = getProviderRunner(provider).sessionBackend?.label || (
-    provider === 'codex'
-      ? 'Codex Thread'
-      : provider === 'claude'
-        ? 'Claude Session'
-        : 'Provider Session')
+  const providerThreadLabel = findProviderRunner(provider)?.sessionBackend?.label || (
+    isDeprecatedProvider(provider)
+      ? 'Gemini CLI (Deprecated)'
+      : provider === 'codex'
+        ? 'Codex Thread'
+        : provider === 'claude'
+          ? 'Claude Session'
+          : 'Provider Session')
 
   return {
     sessionId: session.id as string,
@@ -741,11 +834,15 @@ function getCodexThreadAnchorForPersistence(
 }
 
 function getInitialResumeState(provider: string): { status: 'launching' | 'ready' | 'unsupported'; reason: string | null } {
+  if (isDeprecatedProvider(provider)) {
+    return { status: 'unsupported', reason: 'Gemini CLI has been deprecated in Sorcerer.' }
+  }
+  const backend = findProviderRunner(provider)?.sessionBackend
+  if (backend?.capture) {
+    return { status: 'launching', reason: `Waiting for ${backend.label} capture.` }
+  }
   if (provider === 'codex') {
     return { status: 'launching', reason: 'Waiting for Codex thread capture.' }
-  }
-  if (provider === 'gemini') {
-    return { status: 'unsupported', reason: 'Gemini CLI does not provide a session resume contract in Sorcerer yet.' }
   }
   if (provider === 'opencode') {
     return { status: 'unsupported', reason: 'OpenCode does not provide a session resume contract in Sorcerer yet.' }
@@ -1143,6 +1240,98 @@ export async function reconcileCodexSessions(
   return { checked: sessions.length, updated }
 }
 
+export async function reconcileProviderSessions(
+  db: DatabaseService
+): Promise<{ checked: number; updated: number }> {
+  const captureRunners = getProviderRunners().filter((runner) => Boolean(runner.sessionBackend?.capture))
+  if (!captureRunners.length) return { checked: 0, updated: 0 }
+  const runnerByProvider = new Map(captureRunners.map((runner) => [runner.id, runner]))
+
+  const sessions = db.listSessions().filter((session: any) =>
+    runnerByProvider.has(session?.provider) &&
+    session?.type !== 'quick-terminal' &&
+    session?.status !== 'deleted'
+  )
+  if (!sessions.length) return { checked: 0, updated: 0 }
+
+  let updated = 0
+  for (const original of sessions) {
+    // Let pending window events and terminal input run between session updates.
+    await new Promise<void>((resolve) => setImmediate(resolve))
+    const session = db.getSession(original.id)
+    if (
+      !session ||
+      session.status === 'deleted' ||
+      session.provider_session_id !== original.provider_session_id ||
+      session.started_at !== original.started_at ||
+      session.resume_status !== original.resume_status
+    ) continue
+
+    const runner = runnerByProvider.get(session.provider as string)
+    const backend = runner?.sessionBackend
+    if (!backend) continue
+
+    const cwd = resolveSessionWorkingDirectory(db, session, { allowProjectFallback: true })
+    if (!cwd) continue
+
+    const now = Math.floor(Date.now() / 1000)
+    const storedId = session.provider_session_id as string | null | undefined
+
+    if (storedId) {
+      if (backend.validate(storedId, cwd)) {
+        if (session.resume_status !== 'ready' || session.resume_reason !== null) {
+          db.updateSession(session.id, {
+            provider_session_validated_at: now,
+            resume_status: 'ready',
+            resume_reason: null
+          })
+          updated++
+        }
+      } else {
+        const reason = `${backend.label} is missing or does not match this working directory.`
+        if (session.resume_status !== 'degraded' || session.resume_reason !== reason) {
+          db.updateSession(session.id, {
+            provider_session_validated_at: null,
+            resume_status: 'degraded',
+            resume_reason: reason
+          })
+          updated++
+        }
+      }
+      continue
+    }
+
+    if (backend.capture) {
+      const excludeIds = collectProviderExcludeIds(db, session.provider as string, session.id)
+      const capturedId = backend.capture({
+        cwd,
+        startedAt: (session.started_at as number | null | undefined) ?? (session.created_at as number | null | undefined) ?? null,
+        excludeIds
+      })
+      if (capturedId) {
+        db.updateSession(session.id, {
+          provider_session_id: capturedId,
+          provider_session_source: 'cwd-capture',
+          provider_session_captured_at: now,
+          provider_session_validated_at: now,
+          resume_status: 'ready',
+          resume_reason: null
+        })
+        updated++
+        continue
+      }
+    }
+
+    const reason = `${backend.label} was not captured or could not be uniquely matched to this working directory.`
+    if (session.resume_status !== 'degraded' || session.resume_reason !== reason) {
+      markSessionResumeState(db, session.id, 'degraded', reason)
+      updated++
+    }
+  }
+
+  return { checked: sessions.length, updated }
+}
+
 export async function scanImportableSessions(
   { db }: Pick<HandlerServices, 'db'>,
   projectId?: string
@@ -1327,7 +1516,7 @@ export async function importExternalSessions(
   const imported: any[] = []
 
   for (const candidate of selected) {
-    const sessionBackend = getProviderRunner(candidate.provider).sessionBackend
+    const sessionBackend = findProviderRunner(candidate.provider)?.sessionBackend
     if (sessionBackend && !sessionBackend.validate(candidate.providerSessionId, candidate.cwd)) continue
     let providerSessionId: string | undefined
     let providerSessionValidatedAt: number | null = null
@@ -1686,6 +1875,7 @@ export async function createSession(
   model: string = ''
 ): Promise<any> {
   const resolvedProvider = provider || await getDefaultProviderId(db)
+  const runner = requireProviderRunner(resolvedProvider)
   const resolvedModel = await resolveLaunchModel(db, resolvedProvider, model)
   console.log('[session:create] Starting:', { projectId, sessionName, useMainRepo, remoteControl })
   const project = db.getProject(projectId)
@@ -1723,8 +1913,8 @@ export async function createSession(
   const rc = remoteControl ? 1 : 0
   const startedAt = Math.floor(Date.now() / 1000)
   const initialResumeState = getInitialResumeState(resolvedProvider)
-  const runner = getProviderRunner(resolvedProvider)
   const sessionPlan = await runner.sessionBackend?.fresh()
+  const hasAllocatedId = Boolean(sessionPlan?.id)
   if (pty.launchesBlocked || !db.getProject(projectId)) throw new Error('The project is no longer available to start a session.')
   const session = db.addSession({
     id,
@@ -1739,9 +1929,13 @@ export async function createSession(
     started_at: startedAt,
     provider_session_captured_at: null,
     provider_session_validated_at: null,
-    provider_session_source: sessionPlan ? 'allocated' : undefined,
-    resume_status: initialResumeState.status,
-    resume_reason: initialResumeState.reason,
+    provider_session_source: hasAllocatedId ? 'allocated' : null,
+    resume_status: runner.sessionBackend
+      ? (hasAllocatedId ? 'ready' : 'launching')
+      : initialResumeState.status,
+    resume_reason: runner.sessionBackend
+      ? (hasAllocatedId ? null : `Waiting for ${runner.sessionBackend.label} capture.`)
+      : initialResumeState.reason,
     provider: resolvedProvider,
     model: resolvedModel
   }, { createdWorktree: worktreePath !== project.path })
@@ -2018,6 +2212,8 @@ async function restartSessionProcess(
 ): Promise<any> {
   const session = db.getSession(sessionId)
   if (!session) throw new Error('Session not found')
+  const provider = (session.provider as string) || 'claude'
+  const runner = session.type === 'quick-terminal' ? null : requireProviderRunner(provider)
 
   // Kill existing process if running
   await pty.killSessionAndWait(sessionId)
@@ -2034,26 +2230,38 @@ async function restartSessionProcess(
     // Quick terminal: spawn plain shell
     await pty.spawn(sessionId, cwd)
   } else {
-    const provider = (session.provider as string) || 'claude'
     const resolvedModel = await resolveLaunchModel(db, provider, session.model as string)
     assertLaunchTarget(db, pty, 'session', sessionId)
-    const runner = getProviderRunner(provider)
     ensureProviderTrust(provider, cwd)
 
-    const args = runner.getArgs({
+    const args = runner!.getArgs({
       bypassPermissions: session.bypass_permissions !== 0,
       model: resolvedModel
     })
 
-    if (runner.sessionBackend) {
-      const plan = await runner.sessionBackend.fresh()
+    if (runner!.sessionBackend) {
+      const plan = await runner!.sessionBackend.fresh()
       assertLaunchTarget(db, pty, 'session', sessionId)
       args.push(...plan.args)
-      Object.assign(updates, {
-        provider_session_id: plan.id, provider_session_source: 'allocated',
-        provider_session_captured_at: null, provider_session_validated_at: null,
-        resume_status: 'ready', resume_reason: null
-      })
+      if (plan.id) {
+        Object.assign(updates, {
+          provider_session_id: plan.id,
+          provider_session_source: 'allocated',
+          provider_session_captured_at: null,
+          provider_session_validated_at: null,
+          resume_status: 'ready',
+          resume_reason: null
+        })
+      } else {
+        Object.assign(updates, {
+          provider_session_id: null,
+          provider_session_source: null,
+          provider_session_captured_at: null,
+          provider_session_validated_at: null,
+          resume_status: 'launching',
+          resume_reason: `Waiting for ${runner!.sessionBackend.label} capture.`
+        })
+      }
     } else if (provider === 'claude') {
       const newClaudeSessionId = uuidv4()
       updates.claude_session_id = newClaudeSessionId
@@ -2067,9 +2275,6 @@ async function restartSessionProcess(
         resume_status: 'launching',
         resume_reason: 'Waiting for Codex thread capture.'
       })
-    } else if (provider === 'gemini') {
-      updates.resume_status = 'unsupported'
-      updates.resume_reason = 'Gemini CLI sessions are restart-only in Sorcerer right now.'
     } else if (provider === 'opencode') {
       updates.resume_status = 'unsupported'
       updates.resume_reason = 'OpenCode sessions are restart-only in Sorcerer right now.'
@@ -2079,9 +2284,9 @@ async function restartSessionProcess(
       updates.model = resolvedModel
     }
     await pty.spawn(sessionId, cwd, {
-      command: runner.resolveBinary(),
+      command: runner!.resolveBinary(),
       args,
-      env: runner.getEnv(sessionId)
+      env: runner!.getEnv(sessionId)
     })
 
     // Re-enable Remote Control if previously set
@@ -2138,17 +2343,39 @@ async function resumeSessionProcess(
     await pty.spawn(sessionId, cwd)
   } else {
     const provider = (session.provider as string) || 'claude'
+    const runner = requireProviderRunner(provider)
     const resolvedModel = await resolveLaunchModel(db, provider, session.model as string)
     assertLaunchTarget(db, pty, 'session', sessionId)
-    const runner = getProviderRunner(provider)
     ensureProviderTrust(provider, cwd)
 
     let args: string[]
 
     if (runner.sessionBackend) {
-      const plan = runner.sessionBackend.resume(session.provider_session_id, cwd)
+      const currentSession = db.getSession(sessionId) || session
+      let targetId = currentSession.provider_session_id as string | null | undefined
+      let captured = false
+      if (!targetId && runner.sessionBackend.capture) {
+        const excludeIds = collectProviderExcludeIds(db, provider, sessionId)
+        targetId = runner.sessionBackend.capture({
+          cwd,
+          startedAt: (currentSession.started_at as number | null | undefined) ?? (currentSession.created_at as number | null | undefined) ?? null,
+          excludeIds
+        })
+        captured = Boolean(targetId)
+      }
+      const plan = runner.sessionBackend.resume(targetId, cwd)
       args = [...runner.getArgs({ bypassPermissions: session.bypass_permissions !== 0, model: resolvedModel }), ...plan.args]
-      db.updateSession(sessionId, { provider_session_validated_at: Math.floor(Date.now() / 1000), resume_status: 'ready', resume_reason: null })
+      const now = Math.floor(Date.now() / 1000)
+      db.updateSession(sessionId, {
+        ...(captured && targetId ? {
+          provider_session_id: targetId,
+          provider_session_source: 'cwd-capture',
+          provider_session_captured_at: now
+        } : {}),
+        provider_session_validated_at: now,
+        resume_status: 'ready',
+        resume_reason: null
+      })
     } else if (provider === 'claude') {
       const allowCwdRecovery = canRecoverSessionByCwd(db, session)
       let claudeSessionId = session.claude_session_id as string | undefined
@@ -2488,6 +2715,7 @@ export async function addAgent(
   requireStandaloneAgents(db)
   const id = data.id || uuidv4()
   const resolvedProvider = data.provider || await getDefaultProviderId(db)
+  requireProviderRunner(resolvedProvider)
   const resolvedModel = await resolveLaunchModel(db, resolvedProvider, data.model)
   // Create scratch directory for this agent
   const cwd = path.join(os.homedir(), '.sorcerer', 'agents', id)
@@ -2554,6 +2782,38 @@ export function removeAgent(
   }, 3000)
 }
 
+export function agentHasConversation(
+  { db }: Pick<HandlerServices, 'db'>,
+  agentId: string
+): boolean {
+  if (!getFeatureFlags(db).standaloneAgents) return false
+  const agent = db.getAgent(agentId)
+  if (!agent) return false
+  const provider = (agent.provider as string) || 'claude'
+  if (isDeprecatedProvider(provider)) return false
+  const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+  if (!fs.existsSync(cwd)) return false
+  const backend = findProviderRunner(provider)?.sessionBackend
+  if (backend) {
+    if (agent.provider_session_id) {
+      return backend.validate(agent.provider_session_id as string, cwd)
+    }
+    if (backend.capture) {
+      const excludeIds = collectProviderExcludeIds(db, provider, agentId)
+      return Boolean(backend.capture({
+        cwd,
+        startedAt: (agent.last_run_at as number | null | undefined) ?? (agent.created_at as number | null | undefined) ?? null,
+        excludeIds
+      }))
+    }
+    return false
+  }
+  if (provider === 'claude') {
+    return hasClaudeConversation(cwd)
+  }
+  return false
+}
+
 export function startAgent(services: HandlerServices, agentId: string): Promise<any> {
   return runTerminalAction(services, agentId, startAgentProcess)
 }
@@ -2566,15 +2826,16 @@ async function startAgentProcess(
   const agent = db.getAgent(agentId)
   if (!agent) throw new Error('Agent not found')
 
+  const provider = (agent.provider as string) || 'claude'
+  const runner = requireProviderRunner(provider)
+
   await pty.killSessionAndWait(agentId)
 
   const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
   fs.mkdirSync(cwd, { recursive: true })
-  
-  const provider = (agent.provider as string) || 'claude'
+
   const resolvedModel = await resolveLaunchModel(db, provider, agent.model as string)
   assertLaunchTarget(db, pty, 'agent', agentId)
-  const runner = getProviderRunner(provider)
   ensureProviderTrust(provider, cwd)
 
   const args = runner.getArgs({
@@ -2585,12 +2846,12 @@ async function startAgentProcess(
     model: resolvedModel
   })
 
-  let providerSessionId: string | undefined
+  let providerSessionId: string | null | undefined
   if (runner.sessionBackend) {
     const plan = await runner.sessionBackend.fresh()
     assertLaunchTarget(db, pty, 'agent', agentId)
     args.push(...plan.args)
-    providerSessionId = plan.id
+    providerSessionId = plan.id ?? null
   }
 
   if (provider === 'claude') {
@@ -2598,13 +2859,20 @@ async function startAgentProcess(
     args.push('--session-id', claudeSessionId)
   }
 
+  const startedAt = Math.floor(Date.now() / 1000)
   await pty.spawn(agentId, cwd, {
     command: runner.resolveBinary(),
     args,
     env: runner.getEnv(agentId)
   })
   const pid = pty.getPid(agentId)
-  await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, { status: 'active', pid: pid ?? null, model: resolvedModel, provider_session_id: providerSessionId }))
+  await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, {
+    status: 'active',
+    pid: pid ?? null,
+    model: resolvedModel,
+    provider_session_id: providerSessionId,
+    ...(runner.sessionBackend?.capture ? { last_run_at: startedAt } : {})
+  }))
 
   // Enable Remote Control if configured (only for interactive agents, and if supported)
   if (agent.remote_control && !agent.mission && provider === 'claude') {
@@ -2626,18 +2894,32 @@ async function resumeAgentProcess(
   const agent = db.getAgent(agentId)
   if (!agent) throw new Error('Agent not found')
 
-  const backend = getProviderRunner(agent.provider || 'claude').sessionBackend
-  const sessionPlan = backend?.resume(agent.provider_session_id, path.join(os.homedir(), '.sorcerer', 'agents', agentId))
+  const provider = (agent.provider as string) || 'claude'
+  const runner = requireProviderRunner(provider)
+  const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+  const backend = runner.sessionBackend
+  let capturedId: string | null = null
+  let sessionPlan: ReturnType<NonNullable<typeof backend>['resume']> | undefined
+  if (backend) {
+    let targetId = agent.provider_session_id as string | null | undefined
+    if (!targetId && backend.capture) {
+      const excludeIds = collectProviderExcludeIds(db, provider, agentId)
+      capturedId = backend.capture({
+        cwd,
+        startedAt: (agent.last_run_at as number | null | undefined) ?? (agent.created_at as number | null | undefined) ?? null,
+        excludeIds
+      })
+      targetId = capturedId
+    }
+    sessionPlan = backend.resume(targetId, cwd)
+  }
 
   await pty.killSessionAndWait(agentId)
 
-  const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
   fs.mkdirSync(cwd, { recursive: true })
-  
-  const provider = (agent.provider as string) || 'claude'
+
   const resolvedModel = await resolveLaunchModel(db, provider, agent.model as string)
   assertLaunchTarget(db, pty, 'agent', agentId)
-  const runner = getProviderRunner(provider)
   ensureProviderTrust(provider, cwd)
 
   const args = runner.getArgs({
@@ -2661,7 +2943,12 @@ async function resumeAgentProcess(
     env: runner.getEnv(agentId)
   })
   const pid = pty.getPid(agentId)
-  await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, { status: 'active', pid: pid ?? null, model: resolvedModel }))
+  await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, {
+    status: 'active',
+    pid: pid ?? null,
+    model: resolvedModel,
+    ...(capturedId ? { provider_session_id: capturedId } : {})
+  }))
 
   // Re-enable Remote Control if configured
   if (agent.remote_control && provider === 'claude') {
@@ -2683,15 +2970,16 @@ async function restartAgentProcess(
   const agent = db.getAgent(agentId)
   if (!agent) throw new Error('Agent not found')
 
+  const provider = (agent.provider as string) || 'claude'
+  const runner = requireProviderRunner(provider)
+
   await pty.killSessionAndWait(agentId)
 
   const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
   fs.mkdirSync(cwd, { recursive: true })
-  
-  const provider = (agent.provider as string) || 'claude'
+
   const resolvedModel = await resolveLaunchModel(db, provider, agent.model as string)
   assertLaunchTarget(db, pty, 'agent', agentId)
-  const runner = getProviderRunner(provider)
   ensureProviderTrust(provider, cwd)
 
   const args = runner.getArgs({
@@ -2703,12 +2991,12 @@ async function restartAgentProcess(
     hasHistory: false
   })
 
-  let providerSessionId: string | undefined
+  let providerSessionId: string | null | undefined
   if (runner.sessionBackend) {
     const plan = await runner.sessionBackend.fresh()
     assertLaunchTarget(db, pty, 'agent', agentId)
     args.push(...plan.args)
-    providerSessionId = plan.id
+    providerSessionId = plan.id ?? null
   }
 
   if (provider === 'claude') {
@@ -2716,13 +3004,20 @@ async function restartAgentProcess(
     args.push('--session-id', claudeSessionId)
   }
 
+  const startedAt = Math.floor(Date.now() / 1000)
   await pty.spawn(agentId, cwd, {
     command: runner.resolveBinary(),
     args,
     env: runner.getEnv(agentId)
   })
   const pid = pty.getPid(agentId)
-  await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, { status: 'active', pid: pid ?? null, model: resolvedModel, provider_session_id: providerSessionId }))
+  await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, {
+    status: 'active',
+    pid: pid ?? null,
+    model: resolvedModel,
+    provider_session_id: providerSessionId,
+    ...(runner.sessionBackend?.capture ? { last_run_at: startedAt } : {})
+  }))
 
   // Re-enable Remote Control if configured
   if (agent.remote_control && provider === 'claude') {

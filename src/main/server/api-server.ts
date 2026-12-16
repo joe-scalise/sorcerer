@@ -65,7 +65,8 @@ import {
   listQuickNoteParents,
   setSessionRemoteControl,
   setAgentRemoteControl,
-  hasClaudeConversation
+  hasClaudeConversation,
+  agentHasConversation
 } from '../ipc/shared-handlers'
 import os from 'os'
 import { ScrollbackBuffer } from './scrollback'
@@ -458,12 +459,7 @@ export class ApiServer {
       'agent:update': (id: string, updates: any) => updateAgent(s, id, updates),
       'agent:remove': (id: string) => removeAgent(s, id),
       'agent:start': (id: string) => startAgent(s, id),
-      'agent:has-conversation': (agentId: string) => {
-        if (!getFeatureFlags(s.db).standaloneAgents) return false
-        const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
-        if (!fs.existsSync(cwd)) return false
-        return hasClaudeConversation(cwd)
-      },
+      'agent:has-conversation': (agentId: string) => agentHasConversation(s, agentId),
       'agent:resume': (id: string) => resumeAgent(s, id),
       'agent:restart': (id: string) => restartAgent(s, id),
       'agent:kill': (id: string) => killAgent(s, id),

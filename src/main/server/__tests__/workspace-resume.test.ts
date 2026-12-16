@@ -94,7 +94,7 @@ it('does not count directory recovery as a pinned identity or write discovered C
   expect(services.pty.spawn).not.toHaveBeenCalled()
 })
 
-it('distinguishes a missing checkout, restart-only providers and mismatched Copilot conversations', async () => {
+it('distinguishes a missing checkout, deprecated/restart-only providers and mismatched Copilot conversations', async () => {
   const id = randomUUID()
   const dir = path.join(home, '.copilot', 'session-state', id)
   await mkdir(dir, { recursive: true })
@@ -106,7 +106,8 @@ it('distinguishes a missing checkout, restart-only providers and mismatched Copi
   add('wrong', { provider: 'copilot', provider_session_id: id, worktree_path: home })
   const [moved, gemini, opencode, exact, wrong] = await check()
   expect(moved?.workspace).toBe('directory')
-  expect(gemini?.restartOnly).toBe(true)
+  expect(gemini).toMatchObject({ canResume: false, level: 'warning', deprecated: true })
+  expect(gemini?.restartOnly).toBeUndefined()
   expect(opencode?.restartOnly).toBe(true)
   expect(exact?.workspace).toBe('verified')
   expect(wrong?.workspace).toBe('conversation')

@@ -12,13 +12,13 @@ import { DatabaseService } from './services/database-service'
 import { WorktreeService } from './services/worktree-service'
 import { FileWatcherService } from './services/file-watcher-service'
 import { PopoutService } from './services/popout-service'
-import { getProviderRunner } from './services/provider-runners'
+import { findProviderRunner } from './services/provider-runners'
 import { persistSessionExit } from './services/session-exit'
 import { registerIPC, getGlobalApiServer } from './ipc/handlers'
 import { UpdateService } from './services/update-service'
 import { flushUpdateDrafts } from './services/update-restart'
 import { waitForUpdateTasks } from './services/wait-for-update-tasks'
-import { syncWorktrees, checkResumeFailed, canRecoverSessionByCwd, persistCodexSessionIdentity, markSessionResumeState, reconcileCodexSessions, resolveSessionWorkingDirectory, resolveCodexExitThreadIdentity, codexThreadBelongsToCwd } from './ipc/shared-handlers'
+import { syncWorktrees, checkResumeFailed, canRecoverSessionByCwd, collectProviderExcludeIds, persistCodexSessionIdentity, markSessionResumeState, reconcileCodexSessions, reconcileProviderSessions, resolveSessionWorkingDirectory, resolveCodexExitThreadIdentity, codexThreadBelongsToCwd } from './ipc/shared-handlers'
 import { AgentOrchestrator } from './services/agent-orchestrator'
 import { cancelProviderRefresh, refreshProviders as refreshProviderRegistry } from './services/provider-registry'
 import { isExternalWebUrl, secureWindowContents } from './window-security'
@@ -384,13 +384,38 @@ async function createWindow(): Promise<void> {
       const agent = session ? null : dbService.getAgent(sessionId)
 
       if (session) {
-        const saved = persistSessionExit(dbService, session, scrollbackText, exitCode,
-          launched ? getProviderRunner(session.provider || 'claude').sessionBackend : undefined,
-          () => resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true })
+        const provider = (session.provider as string) || 'claude'
+        const saved = persistSessionExit(
+          dbService,
+          session,
+          scrollbackText,
+          exitCode,
+          launched ? findProviderRunner(provider)?.sessionBackend : undefined,
+          () => resolveSessionWorkingDirectory(dbService, session, { allowProjectFallback: true }),
+          () => ({
+            startedAt: (session.started_at as number | null | undefined) ?? (session.created_at as number | null | undefined) ?? null,
+            excludeIds: collectProviderExcludeIds(dbService, provider, sessionId)
+          })
         )
         if (saved) popoutService.publishSession(saved)
       } else if (agent) {
-        dbService.updateAgent(sessionId, { status: 'idle', pid: null })
+        const updates: Parameters<DatabaseService['updateAgent']>[1] = { status: 'idle', pid: null }
+        if (launched) {
+          const provider = (agent.provider as string) || 'claude'
+          const backend = findProviderRunner(provider)?.sessionBackend
+          if (!agent.provider_session_id && backend?.capture) {
+            const agentDir = path.join(os.homedir(), '.sorcerer', 'agents', sessionId)
+            const capturedId = backend.capture({
+              cwd: agentDir,
+              startedAt: (agent.last_run_at as number | null | undefined) ?? (agent.created_at as number | null | undefined) ?? null,
+              excludeIds: collectProviderExcludeIds(dbService, provider, sessionId)
+            })
+            if (capturedId) {
+              updates.provider_session_id = capturedId
+            }
+          }
+        }
+        dbService.updateAgent(sessionId, updates)
       }
     } catch (err) {
       console.error(`[pty-exit] ${sessionId}: failed to persist exit state`, err)
@@ -486,6 +511,17 @@ async function createWindow(): Promise<void> {
         }
       } catch (err) {
         console.error('[codex-reconcile] Startup reconciliation failed (non-fatal):', err)
+      }
+
+      if (isShuttingDown) return
+
+      try {
+        const result = await reconcileProviderSessions(dbService)
+        if (result.updated > 0) {
+          console.log(`[provider-reconcile] checked ${result.checked}, updated ${result.updated}`)
+        }
+      } catch (err) {
+        console.error('[provider-reconcile] Startup reconciliation failed (non-fatal):', err)
       }
 
       if (isShuttingDown) return
