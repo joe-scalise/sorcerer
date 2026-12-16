@@ -256,13 +256,14 @@ export function ContextMenu() {
 
   if (contextMenu.type === 'agent') {
     const isRunning = targetAgent?.status === 'active'
+    const isDeprecatedAgent = targetAgent?.provider === 'gemini'
     const agentRcEnabled = targetAgent?.remote_control === 1
     items = [
       ...(isRunning ? [
         { label: 'Stop Agent', icon: <StopIcon className={iconClass} />, action: async () => {
           await killAgent(contextMenu.targetId)
         }}
-      ] : targetAgent?.mission ? [
+      ] : isDeprecatedAgent ? [] : targetAgent?.mission ? [
         { label: 'Start Mission', icon: <PlayIcon className={iconClass} />, action: async () => {
           await startAgent(contextMenu.targetId)
         }}
@@ -513,6 +514,7 @@ export function ContextMenu() {
       { label: removeSessionLabel + '…', icon: <TrashIcon className={iconClass} />, danger: true, action: () => openDialog('delete-session', contextMenu.targetId) }
     ]
   } else {
+    const isDeprecatedSession = Boolean(resumeHealth?.deprecated) || targetSession?.provider === 'gemini'
     const sessionDiagnosticItems: MenuItem[] = sessionDiagnostics ? [
       { type: 'separator' as const },
       { type: 'meta' as const, label: 'Sorcerer Session', value: sessionDiagnostics.sessionId },
@@ -567,12 +569,14 @@ export function ContextMenu() {
       }},
       { type: 'separator' },
       { label: 'Rename', icon: <EditIcon className={iconClass} />, shortcut: 'F2', action: () => setRenamingId(contextMenu.targetId) },
-      { label: 'Resume Session', icon: <PlayIcon className={iconClass} />, eager: true, disabled: resumeHealth?.canResume === false, action: async () => {
-        await resumeSession(contextMenu.targetId)
-      }},
-      { label: 'New Session', icon: <RefreshIcon className={iconClass} />, eager: true, action: async () => {
-        await restartSession(contextMenu.targetId)
-      }},
+      ...(!isDeprecatedSession ? [
+        { label: 'Resume Session', icon: <PlayIcon className={iconClass} />, eager: true, disabled: resumeHealth?.canResume === false, action: async () => {
+          await resumeSession(contextMenu.targetId)
+        }},
+        { label: 'New Session', icon: <RefreshIcon className={iconClass} />, eager: true, action: async () => {
+          await restartSession(contextMenu.targetId)
+        }},
+      ] : []),
       { label: targetSession?.remote_control ? 'Disable Session Remote Control' : 'Enable Session Remote Control',
         icon: <SmartphoneIcon className={iconClass} />,
         action: async () => {

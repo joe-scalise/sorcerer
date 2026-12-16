@@ -184,15 +184,52 @@ it('never offers an archive for quick terminals or implies direct project files 
 })
 
 it('keeps restart-only providers quiet while surfacing real directory problems', () => {
-  const gemini = item('Gemini', { provider: 'gemini', resume_status: 'unsupported' })
-  useSessionStore.setState({ sessions: [gemini] })
+  const opencode = item('OpenCode', { provider: 'opencode', resume_status: 'unsupported' })
+  useSessionStore.setState({ sessions: [opencode] })
   const check = { canResume: false, level: 'warning' as const, reason: 'Restart only', guidance: [] }
-  shareResumeChecks('a', { Gemini: { ...check, restartOnly: true } })
+  shareResumeChecks('a', { OpenCode: { ...check, restartOnly: true } })
   act(() => root.render(<WorkspaceOverview />))
   click(button('Review'))
   expect(rows()).toHaveLength(0)
-  act(() => shareResumeChecks('a', { Gemini: { ...check, reason: 'Missing directory' } }))
+  act(() => shareResumeChecks('a', { OpenCode: { ...check, reason: 'Missing directory' } }))
   expect(rows()).toHaveLength(1)
+})
+
+it('marks deprecated Gemini CLI sessions clearly and formats Antigravity CLI labels', async () => {
+  groupAlpha()
+  const deprecatedCheck: SessionResumeHealth = {
+    canResume: false,
+    deprecated: true,
+    level: 'warning',
+    reason: 'Gemini CLI has been deprecated in Sorcerer. Create a new session with Antigravity CLI instead.',
+    guidance: []
+  }
+  const check = groupChecks().mockResolvedValue([verified, deprecatedCheck])
+  const agy = item('Antigravity', { provider: 'antigravity', model: 'gemini-4-neon-high' })
+  const legacy = item('LegacyGemini', { provider: 'gemini' })
+  useSessionStore.setState({ sessions: [agy, legacy] })
+  useSessionHistory.getState().record('Antigravity')
+  useSessionHistory.getState().record('LegacyGemini')
+  act(() => root.render(<WorkspaceOverview />))
+
+  expect(button('Antigravity').textContent).toContain('Antigravity CLI')
+  expect(button('LegacyGemini').textContent).toContain('Gemini CLI (Deprecated)')
+  expect(button('LegacyGemini').textContent).toContain('Deprecated')
+  expect(button('LegacyGemini').textContent).not.toContain('New session only')
+  click(button('Review'))
+  expect(rows()).toHaveLength(0)
+
+  await act(async () => useUIStore.getState().openWorkspace('g'))
+  expect(check).toHaveBeenCalledExactlyOnceWith(['Antigravity', 'LegacyGemini'], 'workspace')
+  expect(button('Antigravity').textContent).toContain('Resume available')
+  expect(button('LegacyGemini').textContent).toContain('Deprecated')
+  expect(button('LegacyGemini').textContent).not.toContain('New session only')
+  expect(button('LegacyGemini').title).toContain('Gemini CLI has been deprecated')
+
+  click(button('History'))
+  const visits = Array.from(document.querySelectorAll<HTMLButtonElement>('.history-visit'))
+  expect(visits.some(v => v.textContent?.includes('Antigravity CLI'))).toBe(true)
+  expect(visits.some(v => v.textContent?.includes('Gemini CLI (Deprecated)') && v.textContent?.includes('Deprecated'))).toBe(true)
 })
 
 it('shows a Quick switch shortcut in Workspace only when its sidebar field is hidden', () => {
@@ -353,18 +390,18 @@ it('checks just the chosen group on demand, with no launch or recheck for tab ch
   groupAlpha()
   const check = groupChecks().mockResolvedValue([verified, { ...warning, workspace: 'branch', currentBranch: 'main' },
     { ...warning, restartOnly: true }, { ...warning, workspace: 'conversation' }, { ...warning, workspace: 'directory' }])
-  useSessionStore.setState(s => ({ sessions: [...s.sessions, item('Branch'), item('Gemini', { provider: 'gemini' }),
+  useSessionStore.setState(s => ({ sessions: [...s.sessions, item('Branch'), item('OpenCode', { provider: 'opencode' }),
     item('Unknown'), item('Moved'), item('Shell', { type: 'quick-terminal' }), item('Agent', { agentId: 'agent' })] }))
   useSessionHistory.getState().record('Branch')
   act(() => root.render(<WorkspaceOverview />))
   expect(check).not.toHaveBeenCalled()
   await act(async () => useUIStore.getState().openWorkspace('g'))
-  expect(check).toHaveBeenCalledExactlyOnceWith(['Docs', 'Branch', 'Gemini', 'Unknown', 'Moved'], 'workspace')
+  expect(check).toHaveBeenCalledExactlyOnceWith(['Docs', 'Branch', 'OpenCode', 'Unknown', 'Moved'], 'workspace')
   expect(button('Build').textContent).toContain('Focus')
   expect(button('Docs').textContent).toContain('Resume available')
   expect(button('Branch').textContent).toContain('Check branch')
   expect(button('Branch').textContent).toContain('main')
-  expect(button('Gemini').textContent).toContain('New session only')
+  expect(button('OpenCode').textContent).toContain('New session only')
   expect(button('Unknown').textContent).toContain('Check conversation')
   expect(button('Moved').textContent).toContain('Check folder')
   click(button('Review'))

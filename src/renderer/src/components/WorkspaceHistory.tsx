@@ -10,6 +10,22 @@ const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-di
 const fullTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
 const laneX = (lane: number) => 9 + lane * 15
 
+export function formatSessionProvider(session: Pick<Session, 'type' | 'provider'>): string {
+  if (session.type === 'quick-terminal') return 'Terminal'
+  switch (session.provider) {
+    case 'antigravity':
+      return 'Antigravity CLI'
+    case 'opencode':
+      return 'OpenCode'
+    case 'copilot':
+      return 'Copilot'
+    case 'gemini':
+      return 'Gemini CLI (Deprecated)'
+    default:
+      return session.provider || 'Claude'
+  }
+}
+
 function returnLabel(row: HistoryRow) {
   const count = row.returnedAfter + (row.returnedAfter === 1 ? ' other session' : ' other sessions')
   const minutes = Math.floor(row.awayMs / 60000)
@@ -90,7 +106,7 @@ export function WorkspaceHistory({ inventory, projects, matches, open, clearFilt
           <button className="workspace-action" onClick={clearFilters}>Show all</button>
         </li>
         const project = projects.get(session.project_id)?.name || 'Project'
-        const provider = session.provider === 'opencode' ? 'OpenCode' : session.provider || 'Claude'
+        const provider = formatSessionProvider(session)
         const stamp = new Date(row.at)
         const returned = row.returnedAfter ? returnLabel(row) : ''
         const { historyLabel, review, currentBranch, hint } = status(session)

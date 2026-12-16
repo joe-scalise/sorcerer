@@ -30,7 +30,7 @@ automatically add an application-launcher entry.
 **Android companion:** Sideloadable Sorcerer Remote APKs use independent
 `android-v*` releases. See the [Android setup guide](docs/android.md).
 
-Requires a supported AI CLI tool installed, such as [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Gemini CLI, Codex CLI, OpenCode, or GitHub Copilot CLI. See the [provider setup guide](docs/providers.md).
+Requires a supported AI CLI tool installed, such as [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Antigravity CLI, Codex CLI, OpenCode, or GitHub Copilot CLI. See the [provider setup guide](docs/providers.md).
 
 > **Authentication:** Sign in using your CLI provider's documented method and account plan. Copilot CLI uses its own GitHub authentication; Sorcerer does not require a separate API key or copy credentials.
 
@@ -62,11 +62,11 @@ Standalone **Agents** are an optional experimental feature, disabled by default.
 
 ## Permissions
 
-Sorcerer exposes an unattended mode toggle. When enabled, it maps to the selected provider: Claude Code uses `--dangerously-skip-permissions`, Gemini CLI uses `--yolo`, Codex CLI uses `--dangerously-bypass-approvals-and-sandbox`, and Copilot CLI uses `--allow-all`. This can be toggled per session and per agent. Review each provider's documentation before enabling it.
+Sorcerer exposes an unattended mode toggle. When enabled, it maps to the selected provider: Claude Code uses `--dangerously-skip-permissions`, Antigravity CLI uses `--dangerously-skip-permissions`, Codex CLI uses `--dangerously-bypass-approvals-and-sandbox`, and Copilot CLI uses `--allow-all`. This can be toggled per session and per agent. Review each provider's documentation before enabling it.
 
 ## Terms of Service & Licensing
 
-Sorcerer is an independent orchestration workbench. It operates as a wrapper around existing CLI-based AI agents such as Claude Code, Gemini CLI, and Codex CLI.
+Sorcerer is an independent orchestration workbench. It operates as a wrapper around existing CLI-based AI agents such as Claude Code, Antigravity CLI, and Codex CLI.
 
 - **Independent Tool**: Sorcerer is not affiliated with, endorsed by, or sponsored by Anthropic, Google, OpenAI, or any other AI service provider.
 - **Provider Authentication**: Use a valid account and the authentication method supported by your CLI provider. Account permissions, model access, usage limits and billing remain controlled by that provider.

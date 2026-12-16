@@ -37,6 +37,7 @@ function getTimestampMeta(candidate: ExternalSessionImportCandidate): string[] {
 
 const PROVIDER_LABELS: Record<string, string> = {
   claude: 'Claude Code',
+  antigravity: 'Antigravity CLI',
   codex: 'Codex',
   copilot: 'GitHub Copilot CLI'
 }

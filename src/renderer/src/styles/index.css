@@ -2622,6 +2622,10 @@ select.dialog-input option {
   color: var(--status-waiting);
 }
 
+.import-session-card__provider--antigravity {
+  color: var(--accent);
+}
+
 .import-session-card__meta-row,
 .import-session-card__footer {
   font-size: 11px;

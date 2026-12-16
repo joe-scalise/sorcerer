@@ -60,6 +60,7 @@ export function useGroupResumeChecks(
 export function groupSessionStatus(s: Session, check?: SessionResumeHealth | null) {
   if (s.status === 'active') return { label: 'Focus', review: false }
   if (s.status !== 'idle' || s.type === 'quick-terminal') return null
+  if (s.provider === 'gemini' || check?.deprecated) return { label: 'Deprecated', review: false }
   if (check === undefined) return { label: 'Checking…', review: false }
   if (check?.restartOnly) return { label: 'New session only', review: false }
   if (check?.workspace === 'verified' && check.level === 'ok' && check.canResume) return { label: 'Resume available', review: false }

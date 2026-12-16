@@ -88,8 +88,8 @@ export function NewSessionDialog() {
   const bypassHint =
     provider === 'claude'
       ? 'Claude skips permission prompts and can run tools without asking.'
-      : provider === 'gemini'
-        ? 'Gemini automatically approves tool actions without asking.'
+      : provider === 'antigravity'
+        ? 'Antigravity CLI auto-approves all tool permission requests without asking.'
         : provider === 'codex'
           ? 'Codex skips approval prompts and disables sandbox restrictions.'
           : 'Automatically approves tool actions where supported by this provider.'

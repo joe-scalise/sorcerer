@@ -40,14 +40,20 @@ function formatSessionChangeSummaryTooltip(status: { added: number; deleted: num
 }
 
 function formatResumeWarning(health: SessionResumeHealth | null | undefined): string | null {
-  if (!health || health.canResume || health.restartOnly || !health.reason) return null
+  if (!health || health.canResume || health.restartOnly || health.deprecated || !health.reason) return null
   return [health.reason, ...health.guidance].join(' ')
 }
 
-function getResumeStateLabel(session: Session): string | null {
+function getResumeStateLabel(session: Session, resumeHealth?: SessionResumeHealth | null): string | null {
+  if (session.provider === 'gemini' || resumeHealth?.deprecated) {
+    return session.resume_reason || resumeHealth?.reason || 'Gemini CLI has been deprecated in Sorcerer.'
+  }
   if (session.resume_status === 'launching') {
     if (session.provider === 'codex') {
       return session.resume_reason || 'Capturing Codex thread identity.'
+    }
+    if (session.provider === 'antigravity') {
+      return session.resume_reason || 'Capturing Antigravity conversation identity.'
     }
     return session.resume_reason || 'Resume state is still being prepared.'
   }
@@ -516,9 +522,15 @@ const SessionRow = memo(function SessionRow({
                   <span className="tree-meta-badge">direct</span>
                 )}
                 {session.branch && <span className="tree-meta-text">{session.branch}</span>}
-                {getResumeStateLabel(session) && !(session.provider === 'codex' && session.resume_status === 'launching' && resumeHealth?.canResume) && (
-                  <Tooltip label={getResumeStateLabel(session)!}>
-                    <span className="tree-resume-state">{session.resume_status === 'unsupported' ? 'restart only' : 'capturing'}</span>
+                {getResumeStateLabel(session, resumeHealth) && !((session.provider === 'codex' || session.provider === 'antigravity') && session.resume_status === 'launching' && resumeHealth?.canResume) && (
+                  <Tooltip label={getResumeStateLabel(session, resumeHealth)!}>
+                    <span className="tree-resume-state">
+                      {session.provider === 'gemini' || resumeHealth?.deprecated
+                        ? 'deprecated'
+                        : session.resume_status === 'unsupported'
+                          ? 'restart only'
+                          : 'capturing'}
+                    </span>
                   </Tooltip>
                 )}
                 {visibleProviderSubAgents.length > 0 && (

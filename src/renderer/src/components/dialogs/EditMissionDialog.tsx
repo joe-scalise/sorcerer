@@ -72,8 +72,8 @@ export function EditMissionDialog() {
   const bypassHint =
     provider === 'claude'
       ? 'Claude runs with --dangerously-skip-permissions.'
-      : provider === 'gemini'
-        ? 'Gemini runs with --yolo.'
+      : provider === 'antigravity'
+        ? 'Antigravity CLI runs with --dangerously-skip-permissions.'
         : provider === 'codex'
           ? 'Codex runs with --dangerously-bypass-approvals-and-sandbox.'
           : 'Runs with the provider’s closest unattended mode.'

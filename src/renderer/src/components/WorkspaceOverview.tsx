@@ -12,7 +12,7 @@ import type { Session } from '../types'
 import { sameWorkspaceTarget } from '../../../shared/session'
 import { Dialog } from './Dialog'
 import { WorkspaceSessionActions } from './WorkspaceSessionActions'
-import { WorkspaceHistory } from './WorkspaceHistory'
+import { WorkspaceHistory, formatSessionProvider } from './WorkspaceHistory'
 import { AlertTriangleIcon, ArchiveIcon, ClockIcon, MoreHorizontalIcon, FolderPlusIcon, GitBranchIcon, PlusIcon, SearchIcon, SplitHorizontalIcon, TerminalIcon, WorkspaceIcon } from './icons'
 import '../styles/workspace.css'
 
@@ -20,6 +20,7 @@ function reviewReason(s: Session, checks: ReturnType<typeof useResumeChecks.getS
   if (s.status !== 'idle') return ''
   if (s.last_exit_code != null && s.last_exit_code !== 0) return 'Exit ' + s.last_exit_code
   const check = checks[s.project_id]?.[s.id]
+  if (check?.deprecated || s.provider === 'gemini') return ''
   const warning = check ? !check.canResume && !check.restartOnly : s.resume_status === 'degraded'
   return warning ? 'Check resume' : ''
 }
@@ -122,17 +123,20 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
   const panels = new Set(split ? getAllSessionIds(split) : [])
   const describe = (s: Session) => {
     const check = groupChecks.results?.get(s.id)
+    const cachedCheck = checks[s.project_id]?.[s.id]
+    const deprecated = s.type !== 'quick-terminal' && (s.provider === 'gemini' || Boolean(check?.deprecated) || Boolean(cachedCheck?.deprecated))
     const group = groupId ? groupSessionStatus(s, check) : null
     const reason = reviewReason(s, checks)
     const running = s.status === 'active'
     const location = popped.has(s.id) ? 'Popout' : panels.has(s.id) ? 'In split' : ''
-    const label = group?.label || reason || (running ? 'Running' : s.status === 'archived' ? 'Archived' : 'Idle')
+    const label = group?.label || reason || (deprecated && s.status === 'idle' ? 'Deprecated' : running ? 'Running' : s.status === 'archived' ? 'Archived' : 'Idle')
+    const deprecatedHint = deprecated ? 'Gemini CLI has been deprecated in Sorcerer. Create a new session with Antigravity CLI instead.' : null
     return {
       label, location,
       detail: group && !running && s.last_exit_code ? reason : location || (group && running ? 'Running' : ''),
-      historyLabel: group || reason ? label : location || label,
+      historyLabel: group || reason || (deprecated && s.status === 'idle') ? label : location || label,
       review: group && check !== undefined ? group.review || !!s.last_exit_code : !!reason,
-      hint: group ? check?.reason : checks[s.project_id]?.[s.id]?.reason || s.resume_reason,
+      hint: group ? (check?.reason || deprecatedHint) : (cachedCheck?.reason || s.resume_reason || deprecatedHint),
       currentBranch: check?.currentBranch
     }
   }
@@ -251,7 +255,7 @@ export const WorkspaceOverview = memo(function WorkspaceOverview({ dismiss, onCl
           const projectName = owner?.name || 'Project'
           const isArchived = s.status === 'archived'
           const running = s.status === 'active'
-          const provider = s.type === 'quick-terminal' ? 'Terminal' : s.provider === 'opencode' ? 'OpenCode' : s.provider || 'Claude'
+          const provider = formatSessionProvider(s)
           const picked = selected.indexOf(s.id)
           const stamp = eventTime(s)
           const visited = !isArchived && recent.get(s.id)?.at
