@@ -4,14 +4,20 @@ import type { PTYService } from '../pty-service'
 
 vi.mock('electron', () => ({}))
 vi.mock('fs', () => ({ default: { mkdirSync: vi.fn() } }))
-vi.mock('../../ipc/shared-handlers', () => ({ ensureProviderTrust: vi.fn(), collectProviderExcludeIds: () => new Set<string>() }))
+vi.mock('../../ipc/shared-handlers', () => ({
+  ensureProviderTrust: vi.fn(),
+  collectProviderExcludeIds: () => new Set<string>(),
+  snapshotProviderLaunchExclusions: () => () => {},
+  clearProviderLaunchExclusions: vi.fn()
+}))
 vi.mock('../provider-registry', () => ({ resolveLaunchModel: () => 'test-model' }))
 vi.mock('../provider-runners', () => {
   const runner = { getArgs: () => [], resolveBinary: () => 'test-agent', getEnv: () => ({}) }
   return {
     getProviderRunner: () => runner,
     findProviderRunner: () => runner,
-    requireProviderRunner: () => runner
+    requireProviderRunner: () => runner,
+    isDeprecatedProvider: () => false
   }
 })
 

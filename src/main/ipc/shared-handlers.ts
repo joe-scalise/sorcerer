@@ -17,6 +17,7 @@ import { projectPathKey } from '../services/project-path'
 import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
 import { findProviderRunner, getProviderRunners, isDeprecatedProvider, requireProviderRunner } from '../services/provider-runners'
+import type { ProviderSessionBackend } from '../services/provider-session-backend'
 import { getDefaultProviderId, listProviders as listProviderRegistry, refreshProviders as refreshProviderRegistry, resolveLaunchModel } from '../services/provider-registry'
 import { isSafeAutomaticallyAdvertisedIpv4 } from '../server/remote-network'
 
@@ -457,6 +458,87 @@ export function canRecoverSessionByCwd(db: DatabaseService, session: any): boole
   return canRecoverInDirectory(indexSessionDirectories(db), session)
 }
 
+interface ProviderLaunchExclusionEntry {
+  provider: string
+  ids: Set<string>
+}
+
+// Per-database snapshot of conversation IDs that already existed in cwd (or
+// belonged to a cleared prior run) before a runtime-capture session/agent
+// launched fresh. Cleared once a new ID is bound, replaced, or removed.
+const providerLaunchExclusions = new WeakMap<object, Map<string, ProviderLaunchExclusionEntry>>()
+
+function getProviderLaunchExclusions(
+  db: object,
+  provider: string,
+  entityId: string
+): ReadonlySet<string> | undefined {
+  const entry = providerLaunchExclusions.get(db)?.get(entityId)
+  if (!entry || entry.provider !== provider) return undefined
+  return entry.ids
+}
+
+export function clearProviderLaunchExclusions(db: object, entityId: string): void {
+  providerLaunchExclusions.get(db)?.delete(entityId)
+}
+
+export function snapshotProviderLaunchExclusions(
+  db: object,
+  provider: string,
+  entityId: string,
+  backend: Pick<ProviderSessionBackend, 'capture' | 'discover'> | undefined,
+  cwd: string,
+  priorIds: Array<string | null | undefined> = []
+): () => void {
+  const perDb = providerLaunchExclusions.get(db)
+  const previous = perDb?.get(entityId)
+  const restore = (): void => {
+    const map = providerLaunchExclusions.get(db)
+    if (previous) {
+      if (map) map.set(entityId, previous)
+      else providerLaunchExclusions.set(db, new Map([[entityId, previous]]))
+    } else {
+      map?.delete(entityId)
+    }
+  }
+
+  if (!backend?.capture) {
+    clearProviderLaunchExclusions(db, entityId)
+    return restore
+  }
+
+  const excluded = new Set<string>()
+  if (previous?.provider === provider) {
+    for (const id of previous.ids) excluded.add(id)
+  }
+  for (const id of priorIds) {
+    if (typeof id === 'string' && id) excluded.add(id)
+  }
+  const targetCwd = projectPathKey(cwd)
+  try {
+    for (const entry of backend.discover()) {
+      if (projectPathKey(entry.cwd) === targetCwd) {
+        excluded.add(entry.id)
+      }
+    }
+  } catch {
+    // Discovery failures should never block launching a fresh session/agent.
+  }
+
+  if (excluded.size === 0) {
+    clearProviderLaunchExclusions(db, entityId)
+    return restore
+  }
+
+  let map = perDb
+  if (!map) {
+    map = new Map()
+    providerLaunchExclusions.set(db, map)
+  }
+  map.set(entityId, { provider, ids: excluded })
+  return restore
+}
+
 export function collectProviderExcludeIds(
   db: Partial<Pick<DatabaseService, 'listSessions' | 'listAgents'>>,
   provider: string,
@@ -479,6 +561,12 @@ export function collectProviderExcludeIds(
       if (typeof a.provider_session_id === 'string' && a.provider_session_id) {
         excluded.add(a.provider_session_id)
       }
+    }
+  }
+  if (excludeEntityId) {
+    const launchExcluded = getProviderLaunchExclusions(db, provider, excludeEntityId)
+    if (launchExcluded) {
+      for (const id of launchExcluded) excluded.add(id)
     }
   }
   return excluded
@@ -622,6 +710,7 @@ export async function getSessionResumeHealth(
             resume_status: 'ready',
             resume_reason: null
           })
+          clearProviderLaunchExclusions(db, sessionId)
         }
         return { canResume: true, level: 'ok', reason: null, guidance: [] }
       }
@@ -1278,6 +1367,7 @@ export async function reconcileProviderSessions(
     const storedId = session.provider_session_id as string | null | undefined
 
     if (storedId) {
+      clearProviderLaunchExclusions(db, session.id)
       if (backend.validate(storedId, cwd)) {
         if (session.resume_status !== 'ready' || session.resume_reason !== null) {
           db.updateSession(session.id, {
@@ -1317,6 +1407,7 @@ export async function reconcileProviderSessions(
           resume_status: 'ready',
           resume_reason: null
         })
+        clearProviderLaunchExclusions(db, session.id)
         updated++
         continue
       }
@@ -1769,6 +1860,7 @@ export async function syncWorktrees(
       // A temporarily unavailable checkout isn't consent to discard notes.
       if (db.getQuickNote(session.id, 'session')?.content) continue
       db.removeSession(session.id)
+      clearProviderLaunchExclusions(db, session.id)
       removed++
     }
   }
@@ -1916,6 +2008,9 @@ export async function createSession(
   const sessionPlan = await runner.sessionBackend?.fresh()
   const hasAllocatedId = Boolean(sessionPlan?.id)
   if (pty.launchesBlocked || !db.getProject(projectId)) throw new Error('The project is no longer available to start a session.')
+  if (runner.sessionBackend?.capture && !hasAllocatedId) {
+    snapshotProviderLaunchExclusions(db, resolvedProvider, id, runner.sessionBackend, worktreePath)
+  }
   const session = db.addSession({
     id,
     project_id: projectId,
@@ -2065,6 +2160,7 @@ async function archiveStoppedSession(
   // Quick terminals: just kill and delete — no archiving
   if (session && session.type === 'quick-terminal') {
     db.removeSession(sessionId)
+    clearProviderLaunchExclusions(db, sessionId)
     return
   }
 
@@ -2170,6 +2266,7 @@ function removeSessionRecord(db: DatabaseService, session: Session, projectPath?
     ? session.worktree_path : undefined
   try {
     db.removeSession(session.id, folder)
+    clearProviderLaunchExclusions(db, session.id)
   } catch {
     throw new SessionCleanupError('Could not save the removal. The session and its notes were kept. Please try again.')
   }
@@ -2214,6 +2311,7 @@ async function restartSessionProcess(
   if (!session) throw new Error('Session not found')
   const provider = (session.provider as string) || 'claude'
   const runner = session.type === 'quick-terminal' ? null : requireProviderRunner(provider)
+  const priorSessionIdBeforeKill = session.provider_session_id as string | null | undefined
 
   // Kill existing process if running
   await pty.killSessionAndWait(sessionId)
@@ -2227,6 +2325,7 @@ async function restartSessionProcess(
   const updates: Parameters<DatabaseService['updateSession']>[1] = {}
   if (session.type === 'quick-terminal') {
     assertLaunchTarget(db, pty, 'session', sessionId)
+    clearProviderLaunchExclusions(db, sessionId)
     // Quick terminal: spawn plain shell
     await pty.spawn(sessionId, cwd)
   } else {
@@ -2239,11 +2338,13 @@ async function restartSessionProcess(
       model: resolvedModel
     })
 
+    let restoreLaunchExclusions: (() => void) | undefined
     if (runner!.sessionBackend) {
       const plan = await runner!.sessionBackend.fresh()
       assertLaunchTarget(db, pty, 'session', sessionId)
       args.push(...plan.args)
       if (plan.id) {
+        clearProviderLaunchExclusions(db, sessionId)
         Object.assign(updates, {
           provider_session_id: plan.id,
           provider_session_source: 'allocated',
@@ -2253,6 +2354,15 @@ async function restartSessionProcess(
           resume_reason: null
         })
       } else {
+        const latestSession = db.getSession(sessionId)
+        restoreLaunchExclusions = snapshotProviderLaunchExclusions(
+          db,
+          provider,
+          sessionId,
+          runner!.sessionBackend,
+          cwd,
+          [priorSessionIdBeforeKill, latestSession?.provider_session_id as string | null | undefined]
+        )
         Object.assign(updates, {
           provider_session_id: null,
           provider_session_source: null,
@@ -2263,10 +2373,12 @@ async function restartSessionProcess(
         })
       }
     } else if (provider === 'claude') {
+      clearProviderLaunchExclusions(db, sessionId)
       const newClaudeSessionId = uuidv4()
       updates.claude_session_id = newClaudeSessionId
       args.push('--session-id', newClaudeSessionId)
     } else if (provider === 'codex') {
+      clearProviderLaunchExclusions(db, sessionId)
       Object.assign(updates, {
         provider_session_id: null,
         provider_session_captured_at: null,
@@ -2276,18 +2388,26 @@ async function restartSessionProcess(
         resume_reason: 'Waiting for Codex thread capture.'
       })
     } else if (provider === 'opencode') {
+      clearProviderLaunchExclusions(db, sessionId)
       updates.resume_status = 'unsupported'
       updates.resume_reason = 'OpenCode sessions are restart-only in Sorcerer right now.'
+    } else {
+      clearProviderLaunchExclusions(db, sessionId)
     }
 
     if (resolvedModel !== (session.model as string)) {
       updates.model = resolvedModel
     }
-    await pty.spawn(sessionId, cwd, {
-      command: runner!.resolveBinary(),
-      args,
-      env: runner!.getEnv(sessionId)
-    })
+    try {
+      await pty.spawn(sessionId, cwd, {
+        command: runner!.resolveBinary(),
+        args,
+        env: runner!.getEnv(sessionId)
+      })
+    } catch (error) {
+      restoreLaunchExclusions?.()
+      throw error
+    }
 
     // Re-enable Remote Control if previously set
     if (session.remote_control && provider === 'claude') {
@@ -2376,6 +2496,7 @@ async function resumeSessionProcess(
         resume_status: 'ready',
         resume_reason: null
       })
+      clearProviderLaunchExclusions(db, sessionId)
     } else if (provider === 'claude') {
       const allowCwdRecovery = canRecoverSessionByCwd(db, session)
       let claudeSessionId = session.claude_session_id as string | undefined
@@ -2770,6 +2891,7 @@ export function removeAgent(
     pty.kill(id)
   }
   db.removeAgent(id)
+  clearProviderLaunchExclusions(db, id)
   // Remove manifest immediately (not locked) so orphan scanner won't offer re-import
   const agentDir = path.join(os.homedir(), '.sorcerer', 'agents', id)
   const manifestPath = path.join(agentDir, 'agent.json')
@@ -2828,6 +2950,7 @@ async function startAgentProcess(
 
   const provider = (agent.provider as string) || 'claude'
   const runner = requireProviderRunner(provider)
+  const priorIdBeforeKill = agent.provider_session_id as string | null | undefined
 
   await pty.killSessionAndWait(agentId)
 
@@ -2847,11 +2970,27 @@ async function startAgentProcess(
   })
 
   let providerSessionId: string | null | undefined
+  let restoreLaunchExclusions: (() => void) | undefined
   if (runner.sessionBackend) {
     const plan = await runner.sessionBackend.fresh()
     assertLaunchTarget(db, pty, 'agent', agentId)
     args.push(...plan.args)
     providerSessionId = plan.id ?? null
+    if (plan.id) {
+      clearProviderLaunchExclusions(db, agentId)
+    } else if (runner.sessionBackend.capture) {
+      const latestAgent = db.getAgent(agentId)
+      restoreLaunchExclusions = snapshotProviderLaunchExclusions(
+        db,
+        provider,
+        agentId,
+        runner.sessionBackend,
+        cwd,
+        [priorIdBeforeKill, latestAgent?.provider_session_id as string | null | undefined]
+      )
+    }
+  } else {
+    clearProviderLaunchExclusions(db, agentId)
   }
 
   if (provider === 'claude') {
@@ -2860,11 +2999,16 @@ async function startAgentProcess(
   }
 
   const startedAt = Math.floor(Date.now() / 1000)
-  await pty.spawn(agentId, cwd, {
-    command: runner.resolveBinary(),
-    args,
-    env: runner.getEnv(agentId)
-  })
+  try {
+    await pty.spawn(agentId, cwd, {
+      command: runner.resolveBinary(),
+      args,
+      env: runner.getEnv(agentId)
+    })
+  } catch (error) {
+    restoreLaunchExclusions?.()
+    throw error
+  }
   const pid = pty.getPid(agentId)
   await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, {
     status: 'active',
@@ -2949,6 +3093,9 @@ async function resumeAgentProcess(
     model: resolvedModel,
     ...(capturedId ? { provider_session_id: capturedId } : {})
   }))
+  if (capturedId || agent.provider_session_id) {
+    clearProviderLaunchExclusions(db, agentId)
+  }
 
   // Re-enable Remote Control if configured
   if (agent.remote_control && provider === 'claude') {
@@ -2972,6 +3119,7 @@ async function restartAgentProcess(
 
   const provider = (agent.provider as string) || 'claude'
   const runner = requireProviderRunner(provider)
+  const priorIdBeforeKill = agent.provider_session_id as string | null | undefined
 
   await pty.killSessionAndWait(agentId)
 
@@ -2992,11 +3140,27 @@ async function restartAgentProcess(
   })
 
   let providerSessionId: string | null | undefined
+  let restoreLaunchExclusions: (() => void) | undefined
   if (runner.sessionBackend) {
     const plan = await runner.sessionBackend.fresh()
     assertLaunchTarget(db, pty, 'agent', agentId)
     args.push(...plan.args)
     providerSessionId = plan.id ?? null
+    if (plan.id) {
+      clearProviderLaunchExclusions(db, agentId)
+    } else if (runner.sessionBackend.capture) {
+      const latestAgent = db.getAgent(agentId)
+      restoreLaunchExclusions = snapshotProviderLaunchExclusions(
+        db,
+        provider,
+        agentId,
+        runner.sessionBackend,
+        cwd,
+        [priorIdBeforeKill, latestAgent?.provider_session_id as string | null | undefined]
+      )
+    }
+  } else {
+    clearProviderLaunchExclusions(db, agentId)
   }
 
   if (provider === 'claude') {
@@ -3005,11 +3169,16 @@ async function restartAgentProcess(
   }
 
   const startedAt = Math.floor(Date.now() / 1000)
-  await pty.spawn(agentId, cwd, {
-    command: runner.resolveBinary(),
-    args,
-    env: runner.getEnv(agentId)
-  })
+  try {
+    await pty.spawn(agentId, cwd, {
+      command: runner.resolveBinary(),
+      args,
+      env: runner.getEnv(agentId)
+    })
+  } catch (error) {
+    restoreLaunchExclusions?.()
+    throw error
+  }
   const pid = pty.getPid(agentId)
   await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, {
     status: 'active',

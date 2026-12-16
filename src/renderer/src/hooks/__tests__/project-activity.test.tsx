@@ -71,6 +71,35 @@ it('only polls launching identities and visible pinned sessions', async () => {
   expect(api.resumeHealth).toHaveBeenCalledTimes(8)
 })
 
+it('polls launching Antigravity sessions every 5s without polling Codex subagents and stops once ready', async () => {
+  const agyLaunching: Session = {
+    ...codex,
+    id: 'agy-new',
+    provider: 'antigravity',
+    provider_session_id: null,
+    resume_status: 'launching'
+  }
+  const agyArchived: Session = {
+    ...agyLaunching,
+    id: 'agy-archived',
+    status: 'archived'
+  }
+
+  await render([agyLaunching, agyArchived], true, true)
+  expect(api.resumeHealth.mock.calls).toEqual([['agy-new'], ['agy-archived']])
+  expect(api.listProviderSubAgents).not.toHaveBeenCalled()
+
+  await act(async () => vi.advanceTimersByTimeAsync(15000))
+  expect(api.resumeHealth.mock.calls.slice(2)).toEqual([['agy-new'], ['agy-new'], ['agy-new']])
+  expect(api.listProviderSubAgents).not.toHaveBeenCalled()
+
+  await render([{ ...agyLaunching, provider_session_id: '11111111-1111-4111-8111-111111111111', resume_status: 'ready' }])
+  expect(api.resumeHealth).toHaveBeenCalledTimes(6)
+  await act(async () => vi.advanceTimersByTimeAsync(15000))
+  expect(api.resumeHealth).toHaveBeenCalledTimes(6)
+  expect(api.listProviderSubAgents).not.toHaveBeenCalled()
+})
+
 it('reuses an in-flight check across collapse and publishes a warning resolved while hidden', async () => {
   let resolve!: (value: typeof warning) => void
   api.resumeHealth.mockReturnValueOnce(new Promise(done => { resolve = done }))

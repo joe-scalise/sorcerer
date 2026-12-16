@@ -18,7 +18,7 @@ import { registerIPC, getGlobalApiServer } from './ipc/handlers'
 import { UpdateService } from './services/update-service'
 import { flushUpdateDrafts } from './services/update-restart'
 import { waitForUpdateTasks } from './services/wait-for-update-tasks'
-import { syncWorktrees, checkResumeFailed, canRecoverSessionByCwd, collectProviderExcludeIds, persistCodexSessionIdentity, markSessionResumeState, reconcileCodexSessions, reconcileProviderSessions, resolveSessionWorkingDirectory, resolveCodexExitThreadIdentity, codexThreadBelongsToCwd } from './ipc/shared-handlers'
+import { syncWorktrees, checkResumeFailed, canRecoverSessionByCwd, clearProviderLaunchExclusions, collectProviderExcludeIds, persistCodexSessionIdentity, markSessionResumeState, reconcileCodexSessions, reconcileProviderSessions, resolveSessionWorkingDirectory, resolveCodexExitThreadIdentity, codexThreadBelongsToCwd } from './ipc/shared-handlers'
 import { AgentOrchestrator } from './services/agent-orchestrator'
 import { cancelProviderRefresh, refreshProviders as refreshProviderRegistry } from './services/provider-registry'
 import { isExternalWebUrl, secureWindowContents } from './window-security'
@@ -397,6 +397,7 @@ async function createWindow(): Promise<void> {
             excludeIds: collectProviderExcludeIds(dbService, provider, sessionId)
           })
         )
+        if (saved?.provider_session_id) clearProviderLaunchExclusions(dbService, sessionId)
         if (saved) popoutService.publishSession(saved)
       } else if (agent) {
         const updates: Parameters<DatabaseService['updateAgent']>[1] = { status: 'idle', pid: null }
@@ -416,6 +417,7 @@ async function createWindow(): Promise<void> {
           }
         }
         dbService.updateAgent(sessionId, updates)
+        if (updates.provider_session_id) clearProviderLaunchExclusions(dbService, sessionId)
       }
     } catch (err) {
       console.error(`[pty-exit] ${sessionId}: failed to persist exit state`, err)

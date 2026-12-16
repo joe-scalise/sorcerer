@@ -318,9 +318,9 @@ describe('Antigravity CLI session lifecycle', () => {
     expect(db.updateSession).not.toHaveBeenCalled()
   })
 
-  it('clears the old provider_session_id on restart and launches fresh', async () => {
+  it('clears the old provider_session_id on restart, does not re-capture it within 5s, and captures the new UUID once written', async () => {
     const session = await createSession(services, 'project', 'Restartable', true, true, false, 'antigravity')
-    saveConversation(UUID_1)
+    const rows = saveConversation(UUID_1)
     await getSessionResumeHealth(services, session.id)
     expect(session.provider_session_id).toBe(UUID_1)
 
@@ -331,6 +331,62 @@ describe('Antigravity CLI session lifecycle', () => {
     const restartArgs = pty.spawn.mock.calls.at(-1)![2].args as string[]
     expect(restartArgs).not.toContain('--conversation')
     expect(restartArgs).not.toContain('--continue')
+
+    // Immediately polling health within 5s (before agy writes UUID_2) must NOT re-capture UUID_1
+    const immediateHealth = await getSessionResumeHealth(services, session.id)
+    expect(immediateHealth.canResume).toBe(false)
+    expect(session.provider_session_id).toBeNull()
+    expect(session.resume_status).toBe('launching')
+
+    // Resume must also refuse to re-capture UUID_1
+    await expect(resumeSession(services, session.id)).rejects.toThrow(/Antigravity Conversation/)
+    expect(session.provider_session_id).toBeNull()
+
+    // Once agy writes UUID_2, health capture binds UUID_2 and clears the launch exclusion snapshot
+    saveConversation(UUID_2, cwd, {}, rows)
+    const capturedHealth = await getSessionResumeHealth(services, session.id)
+    expect(capturedHealth).toEqual({ canResume: true, level: 'ok', reason: null, guidance: [] })
+    expect(session.provider_session_id).toBe(UUID_2)
+    expect(session.resume_status).toBe('ready')
+    expect(collectProviderExcludeIds(db, 'antigravity', session.id).has(UUID_1)).toBe(false)
+  })
+
+  it('ignores pre-existing recent untracked conversations in the same cwd on fresh create and captures the newly created UUID', async () => {
+    // An untracked CLI conversation already exists in cwd from <5s ago
+    const existingRows = saveConversation(UUID_1)
+
+    const session = await createSession(services, 'project', 'Fresh In Shared Cwd', true, true, false, 'antigravity')
+    expect(session.provider_session_id).toBeUndefined()
+    expect(session.resume_status).toBe('launching')
+
+    // Before the newly spawned agy writes its own conversation, UUID_1 must NOT be captured
+    const beforeWriteHealth = await getSessionResumeHealth(services, session.id)
+    expect(beforeWriteHealth.canResume).toBe(false)
+    expect(session.provider_session_id).toBeUndefined()
+
+    // Exit capture before UUID_2 is written must also ignore UUID_1
+    const backend = findProviderRunner('antigravity')?.sessionBackend
+    persistSessionExit(
+      db,
+      session,
+      '',
+      0,
+      backend,
+      () => cwd,
+      () => ({
+        startedAt: session.started_at,
+        excludeIds: collectProviderExcludeIds(db, 'antigravity', session.id)
+      })
+    )
+    expect(session.provider_session_id).toBeUndefined()
+    expect(session.resume_status).toBe('degraded')
+
+    // Once the new conversation UUID_2 is written, capture binds UUID_2 unambiguously
+    saveConversation(UUID_2, cwd, {}, existingRows)
+    const afterWriteHealth = await getSessionResumeHealth(services, session.id)
+    expect(afterWriteHealth).toEqual({ canResume: true, level: 'ok', reason: null, guidance: [] })
+    expect(session.provider_session_id).toBe(UUID_2)
+    expect(session.resume_status).toBe('ready')
   })
 
   it('reconciles launching Antigravity sessions on startup', async () => {
@@ -441,10 +497,25 @@ describe('Antigravity CLI standalone agent lifecycle', () => {
       UUID_1
     ])
 
-    // Restart clears old provider_session_id and starts fresh
+    // Restart clears old provider_session_id and starts fresh without re-capturing UUID_1
     await restartAgent(services, agent.id)
     expect(agent.provider_session_id).toBeNull()
     expect(pty.spawn.mock.calls.at(-1)![2].args).toEqual(['--dangerously-skip-permissions', '-p', 'Audit tests'])
+    expect(agentHasConversation(services, agent.id)).toBe(false)
+    await expect(resumeAgent(services, agent.id)).rejects.toThrow(/missing or belongs to another folder/)
+
+    // Once restarted agent writes UUID_2, resume captures UUID_2 and clears launch exclusions
+    saveConversation(UUID_2, agentDir, {}, [{ conversation_id: UUID_1, workspace_uris: JSON.stringify([pathToFileURL(agentDir).href]) }])
+    expect(agentHasConversation(services, agent.id)).toBe(true)
+    await resumeAgent(services, agent.id)
+    expect(agent.provider_session_id).toBe(UUID_2)
+    expect(pty.spawn.mock.calls.at(-1)![2].args).toEqual([
+      '--dangerously-skip-permissions',
+      '-p',
+      'Audit tests',
+      '--conversation',
+      UUID_2
+    ])
   })
 
   it('runs scheduled missions fresh first, captures on exit, resumes with --conversation, and refuses ambiguous history', async () => {
@@ -490,6 +561,59 @@ describe('Antigravity CLI standalone agent lifecycle', () => {
       saveConversation(UUID_2, agentDir, {}, rows)
       await expect(orchestrator.runNow(agent.id)).rejects.toThrow(/missing or belongs to another folder/)
       expect(pty.spawn).toHaveBeenCalledTimes(2)
+    } finally {
+      orchestrator.stop()
+      vi.useRealTimers()
+    }
+  })
+
+  it('anchors scheduled mission Run 2 retry capture to latestRun.started_at when agent.last_run_at is later than conversation mtime', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-15T12:00:00Z'))
+    const agent = await addAgent(services, {
+      id: 'sched-agy-delayed-flush',
+      name: 'Delayed Flush Agent',
+      provider: 'antigravity',
+      mission: 'Scan nightly',
+      bypass_permissions: true,
+      schedule_minutes: 5
+    })
+    const agentDir = path.join(home.path, '.sorcerer', 'agents', agent.id)
+    const orchestrator = new AgentOrchestrator(db, pty, null)
+
+    try {
+      orchestrator.start()
+      // Run 1 starts at 12:00:00
+      await orchestrator.runNow(agent.id)
+      const run1StartedAt = Math.floor(Date.now() / 1000)
+
+      // Run 1 finishes 60s later at 12:01:00 before agy flushes its summary DB
+      vi.advanceTimersByTime(60_000)
+      pty.onExit.mock.calls[0][0](agent.id, 0)
+      const run1CompletedAt = Math.floor(Date.now() / 1000)
+      expect(agent.provider_session_id).toBeNull()
+      expect(agent.last_run_at).toBe(run1CompletedAt)
+
+      // Conversation from Run 1 was last modified at 12:00:20 (40s before completedAt, >5s gap)
+      const convTimeIso = new Date((run1StartedAt + 20) * 1000).toISOString()
+      saveConversation(UUID_1, agentDir, { last_modified_time: convTimeIso })
+      db.getLatestAgentRun.mockReturnValue({
+        id: 'run-1',
+        started_at: run1StartedAt,
+        completed_at: run1CompletedAt
+      })
+
+      // Run 2 starts at 12:06:00 and retries capture anchored to latestRun.started_at (12:00:00)
+      vi.advanceTimersByTime(300_000)
+      await orchestrator.runNow(agent.id)
+      expect(agent.provider_session_id).toBe(UUID_1)
+      expect(pty.spawn.mock.calls[1][2].args).toEqual([
+        '--dangerously-skip-permissions',
+        '-p',
+        'Scan nightly',
+        '--conversation',
+        UUID_1
+      ])
     } finally {
       orchestrator.stop()
       vi.useRealTimers()
@@ -552,12 +676,21 @@ describe('Gemini CLI deprecation enforcement', () => {
     await expect(restartAgent(services, legacyAgent.id)).rejects.toThrow(/Gemini CLI has been deprecated/)
 
     vi.useFakeTimers()
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const orchestrator = new AgentOrchestrator(db, pty, null)
     try {
       orchestrator.start()
+      // Scheduled check ticks must skip deprecated gemini agents silently without updating last_run_at
+      db.updateAgent.mockClear()
+      await vi.advanceTimersByTimeAsync(35_000)
+      expect(db.updateAgent).not.toHaveBeenCalled()
+      expect(errorSpy).not.toHaveBeenCalled()
+
+      // Explicit manual runNow still rejects with deprecation error
       await expect(orchestrator.runNow(legacyAgent.id)).rejects.toThrow(/Gemini CLI has been deprecated/)
     } finally {
       orchestrator.stop()
+      errorSpy.mockRestore()
       vi.useRealTimers()
     }
 

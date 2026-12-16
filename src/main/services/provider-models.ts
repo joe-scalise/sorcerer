@@ -80,7 +80,7 @@ export async function cliModels(id: string, binary: string, help: string, signal
     : id === 'opencode' && /\bopencode models\b/.test(help) ? ['models'] : null
   if (!args || signal.aborted) return []
   const shell = /\.(cmd|bat)$/i.test(binary)
-  const timeout = id === 'antigravity' ? 8000 : 6000
+  const timeout = id === 'antigravity' ? 20000 : 6000
   return new Promise(resolve => {
     const child = execFile(shell ? '"' + binary + '"' : binary, args, {
       shell, signal, windowsHide: true, timeout, encoding: 'utf8', cwd: os.homedir()
