@@ -53,24 +53,66 @@ it('discards a cancelled startup scan and permits a fresh attempt', async () => 
   expect(await refreshProviders(db)).toHaveLength(5)
 })
 
+it('upgrades a cached Gemini registry to Antigravity and migrates defaultProvider off gemini', async () => {
+  settings.set(
+    'providerRegistry',
+    JSON.stringify({
+      providers: [
+        { id: 'claude', name: 'Claude Code', detected: true, models: ['sonnet'] },
+        { id: 'gemini', name: 'Gemini CLI', detected: true, models: ['auto'] },
+        { id: 'codex', name: 'Codex CLI', detected: true, models: [] },
+        { id: 'opencode', name: 'OpenCode', detected: true, models: [] },
+        { id: 'copilot', name: 'GitHub Copilot CLI', detected: true, models: [] }
+      ],
+      refreshedAt: 1
+    })
+  )
+  settings.set('defaultProvider', 'gemini')
+  const providers = await listProviders(db)
+  expect(providers.some(provider => provider.id === 'gemini')).toBe(false)
+  expect(providers.find(provider => provider.id === 'antigravity')).toMatchObject({
+    detected: true,
+    name: 'Antigravity CLI',
+    supportsModelOverride: true,
+    defaultModel: ''
+  })
+  expect(providers.find(provider => provider.id === 'claude')).toMatchObject({ isDefault: true })
+  expect(settings.get('defaultProvider')).toBe('claude')
+})
+
 it('makes detected providers available while waiting for an advertised model command', async () => {
   let finish!: () => void
   execFile.mockImplementation((_command, args, _options, cb) => {
-    if (args[0] === '--list-models') {
-      finish = () => cb(null, 'auto (Auto)\ngemini-new (New)\ngemini-new (New)', '')
+    if (args[0] === 'models') {
+      finish = () =>
+        cb(
+          null,
+          'Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\ngemini-4-neon-high\tGemini 4 Neon (High)',
+          ''
+        )
     } else {
-      setImmediate(() => cb(null, "Usage: cli --model <model> --list-models 'auto' to let Copilot pick", ''))
+      setImmediate(() =>
+        cb(
+          null,
+          "Usage: agy [options] [command]\n  -m, --model <model>\nCommands:\n  models          List available models\n  'auto' to let Copilot pick",
+          ''
+        )
+      )
     }
     return { stdin: null }
   })
   try {
     const refresh = refreshProviders(db)
     const initial = await listProviders(db)
-    expect(initial.find(p => p.id === 'gemini')?.models).toEqual(['auto'])
+    expect(initial.find(p => p.id === 'antigravity')?.models).toEqual([])
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     finish()
     const providers = await refresh
-    expect(providers.find(p => p.id === 'gemini')).toMatchObject({ models: ['auto', 'gemini-new'], defaultModel: 'auto', usesFallbackModels: false })
+    expect(providers.find(p => p.id === 'antigravity')).toMatchObject({
+      models: ['gemini-4-neon-high', 'claude-opus-5-5-high'],
+      defaultModel: '',
+      usesFallbackModels: false
+    })
     expect(providers.find(p => p.id === 'copilot')?.defaultModel).toBe('auto')
     expect(await listProviders(db)).toEqual(providers)
   } finally {

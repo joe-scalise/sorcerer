@@ -1,6 +1,7 @@
 import os from 'os'
 import path from 'path'
 import fs from 'fs'
+import { AntigravityRunner } from './antigravity-backend'
 import { CopilotRunner } from './copilot-backend'
 import type { ProviderSessionBackend } from './provider-session-backend'
 
@@ -105,77 +106,6 @@ export class ClaudeRunner implements ProviderRunner {
     return {
       CLAUDE_CODE_TASK_LIST_ID: id
     }
-  }
-}
-
-export class GeminiRunner implements ProviderRunner {
-  id = 'gemini'
-  name = 'Gemini CLI'
-  apiKeyEnv = 'GEMINI_API_KEY'
-  capabilities: ProviderCapabilities = {
-    supportsMcpConfig: false,
-    supportsModelOverride: true,
-    supportsRemoteControl: false,
-    supportsSystemPrompt: false
-  }
-  fallbackModels: string[] = ['auto']
-
-  private _binary: string | null = null
-
-  resolveBinary(): string {
-    if (this._binary) return this._binary
-
-    const home = os.homedir()
-    const candidates =
-      os.platform() === 'win32'
-        ? [
-            path.join(home, '.local', 'bin', 'gemini.exe'),
-            path.join(home, 'AppData', 'Roaming', 'npm', 'gemini.cmd'),
-            path.join(home, 'AppData', 'Roaming', 'npm', 'gemini')
-          ]
-        : [
-            path.join(home, '.local', 'bin', 'gemini'),
-            '/usr/local/bin/gemini',
-            path.join(home, '.npm-global', 'bin', 'gemini')
-          ]
-
-    for (const candidate of candidates) {
-      if (fs.existsSync(candidate)) {
-        this._binary = candidate
-        return candidate
-      }
-    }
-
-    this._binary = 'gemini'
-    return 'gemini'
-  }
-
-  getArgs(data: {
-    mission?: string
-    systemPrompt?: string
-    mcpConfig?: string
-    bypassPermissions?: boolean
-    hasHistory?: boolean
-    model?: string
-  }): string[] {
-    const args: string[] = []
-    // --yolo auto-accepts all tool calls, equivalent to --dangerously-skip-permissions
-    if (data.bypassPermissions) args.push('--yolo')
-    if (data.model) args.push('--model', data.model)
-
-    // Gemini CLI has no session resume — hasHistory is ignored
-    if (data.mission) {
-      args.push('-p', data.mission)
-    }
-
-    // systemPrompt: Gemini CLI has no --append-system-prompt equivalent.
-    // Users should configure system prompts via GEMINI_SYSTEM_PROMPT env var or gemini config.
-
-    return args
-  }
-
-  getEnv(_id: string): Record<string, string> {
-    return {}
   }
 }
 
@@ -324,14 +254,35 @@ export class OpenCodeRunner implements ProviderRunner {
 
 const runners: ProviderRunner[] = [
   new ClaudeRunner(),
-  new GeminiRunner(),
+  new AntigravityRunner(),
   new CodexRunner(),
   new OpenCodeRunner(),
   new CopilotRunner()
 ]
 
+export const DEPRECATED_PROVIDER_IDS = new Set(['gemini'])
+
+export function isDeprecatedProvider(id: string | null | undefined): boolean {
+  return typeof id === 'string' && DEPRECATED_PROVIDER_IDS.has(id)
+}
+
+export function findProviderRunner(id: string): ProviderRunner | undefined {
+  return runners.find((r) => r.id === id)
+}
+
+export function requireProviderRunner(id: string): ProviderRunner {
+  if (isDeprecatedProvider(id)) {
+    throw new Error('Gemini CLI has been deprecated in Sorcerer. Create a new session with Antigravity CLI instead.')
+  }
+  const runner = findProviderRunner(id)
+  if (!runner) {
+    throw new Error(`Provider "${id}" is not supported in this version of Sorcerer.`)
+  }
+  return runner
+}
+
 export function getProviderRunner(id: string): ProviderRunner {
-  return runners.find((r) => r.id === id) || runners[0]
+  return findProviderRunner(id) || runners[0]
 }
 
 export function getProviderRunners(): ProviderRunner[] {
