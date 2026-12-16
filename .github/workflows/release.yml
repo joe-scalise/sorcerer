@@ -56,7 +56,7 @@ jobs:
               dist/*.exe
               dist/*.exe.blockmap
               dist/latest.yml
-          - os: macos-15
+          - os: macos-26
             arch: arm64
             build_script: build:mac
             artifact_glob: "dist/*.dmg"
