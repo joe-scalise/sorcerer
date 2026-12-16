@@ -37,7 +37,12 @@ it('skips disabled Claude choices and respects a restricted model list', async (
   expect(await claudeModels(dir)).toEqual(['sonnet'])
 })
 
-it('reads Gemini choices and OpenCode IDs without treating explanatory output as a model', () => {
-  expect(parseModelList('gemini', 'gemini-4-pro (Pro)\n Context limit: 123\nauto (Auto)')).toEqual(['auto', 'gemini-4-pro'])
+it('reads Antigravity tab-separated models and OpenCode IDs without treating status output as models', () => {
+  expect(
+    parseModelList(
+      'antigravity',
+      'Fetching available models...\n\n\x1b[32mgemini-4-neon-high\x1b[0m\tGemini 4 Neon (High)\nclaude-opus-5-5-high\tClaude Opus 5.5 (High)\ngemini-4-neon-high\tGemini 4 Neon (High)\nNo tab here\n\tMissing slug\n--flag\tInvalid slug'
+    )
+  ).toEqual(['gemini-4-neon-high', 'claude-opus-5-5-high'])
   expect(parseModelList('opencode', 'Available models\nvendor/model-v2\nnot a/model')).toEqual(['vendor/model-v2'])
 })

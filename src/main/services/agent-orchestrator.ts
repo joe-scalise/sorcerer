@@ -19,8 +19,8 @@ import fs from 'fs'
 import { DatabaseService } from './database-service'
 import { PTYService } from './pty-service'
 import { persistTerminalLaunch } from './terminal-launch'
-import { ensureProviderTrust } from '../ipc/shared-handlers'
-import { getProviderRunner } from './provider-runners'
+import { clearProviderLaunchExclusions, collectProviderExcludeIds, ensureProviderTrust, snapshotProviderLaunchExclusions } from '../ipc/shared-handlers'
+import { findProviderRunner, isDeprecatedProvider, requireProviderRunner } from './provider-runners'
 import { resolveLaunchModel } from './provider-registry'
 
 interface RunningAgent {
@@ -111,6 +111,9 @@ export class AgentOrchestrator {
       // Skip agents without a mission or schedule
       if (!agent.mission || !agent.schedule_minutes || agent.schedule_minutes <= 0) continue
 
+      // Skip deprecated providers (e.g. legacy gemini agents)
+      if (isDeprecatedProvider(agent.provider as string | undefined)) continue
+
       // Skip if already running
       if (this.runningAgents.has(agent.id)) continue
       if (this.pty.isRunning(agent.id)) continue
@@ -149,18 +152,19 @@ export class AgentOrchestrator {
 
   private async launchAgent(agent: any, schedule: ReturnType<typeof setInterval>): Promise<void> {
     const agentId = agent.id as string
+    const providerId = (agent.provider as string) || 'claude'
+    const runner = requireProviderRunner(providerId)
     const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
     fs.mkdirSync(cwd, { recursive: true })
 
-    const providerId = (agent.provider as string) || 'claude'
     const resolvedModel = await resolveLaunchModel(this.db, providerId, agent.model as string)
     if (this.pollInterval !== schedule || this.pty.launchesBlocked || this.pty.isRunning(agentId) || !this.db.getAgent(agentId)) return
-    const runner = getProviderRunner(providerId)
 
     ensureProviderTrust(providerId, cwd)
 
-    const hasHistory = this.db.getLatestAgentRun(agentId) !== undefined
-    
+    const latestRun = this.db.getLatestAgentRun(agentId)
+    const hasHistory = latestRun !== undefined
+
     const args = runner.getArgs({
       mission: agent.mission as string,
       systemPrompt: agent.system_prompt as string,
@@ -170,14 +174,44 @@ export class AgentOrchestrator {
       model: resolvedModel
     })
 
-    let providerSessionId: string | undefined
+    let providerSessionId: string | null | undefined
+    let restoreLaunchExclusions: (() => void) | undefined
+    let shouldClearLaunchExclusions = false
     if (runner.sessionBackend) {
-      const plan = agent.provider_session_id
-        ? runner.sessionBackend.resume(agent.provider_session_id, cwd)
-        : await runner.sessionBackend.fresh()
-      if (this.pollInterval !== schedule || this.pty.launchesBlocked || this.pty.isRunning(agentId) || !this.db.getAgent(agentId)) return
+      let plan: Awaited<ReturnType<NonNullable<typeof runner.sessionBackend>['fresh']>>
+      if (agent.provider_session_id) {
+        plan = runner.sessionBackend.resume(agent.provider_session_id, cwd)
+        shouldClearLaunchExclusions = true
+      } else if (hasHistory && runner.sessionBackend.capture) {
+        const excludeIds = collectProviderExcludeIds(this.db, providerId, agentId)
+        const capturedId = runner.sessionBackend.capture({
+          cwd,
+          startedAt: (latestRun?.started_at as number | null | undefined) ?? (agent.last_run_at as number | null | undefined) ?? (agent.created_at as number | null | undefined) ?? null,
+          excludeIds
+        })
+        plan = runner.sessionBackend.resume(capturedId, cwd)
+        shouldClearLaunchExclusions = Boolean(plan.id)
+      } else {
+        plan = await runner.sessionBackend.fresh()
+        if (plan.id) {
+          shouldClearLaunchExclusions = true
+        } else if (runner.sessionBackend.capture) {
+          restoreLaunchExclusions = snapshotProviderLaunchExclusions(
+            this.db,
+            providerId,
+            agentId,
+            runner.sessionBackend,
+            cwd,
+            [agent.provider_session_id as string | null | undefined]
+          )
+        }
+      }
+      if (this.pollInterval !== schedule || this.pty.launchesBlocked || this.pty.isRunning(agentId) || !this.db.getAgent(agentId)) {
+        restoreLaunchExclusions?.()
+        return
+      }
       args.push(...plan.args)
-      providerSessionId = plan.id
+      providerSessionId = plan.id ?? null
     }
 
     const startedAt = Math.floor(Date.now() / 1000)
@@ -191,6 +225,7 @@ export class AgentOrchestrator {
         command: runner.resolveBinary(), args, env: runner.getEnv(agentId)
       })
     } catch (error) {
+      restoreLaunchExclusions?.()
       this.runningAgents.delete(agentId)
       throw error
     }
@@ -199,6 +234,9 @@ export class AgentOrchestrator {
     await persistTerminalLaunch(this.pty, agentId, () => this.db.updateAgent(agentId, {
       status: 'active', pid: pid ?? null, last_run_at: startedAt, model: resolvedModel, provider_session_id: providerSessionId
     }))
+    if (shouldClearLaunchExclusions) {
+      clearProviderLaunchExclusions(this.db, agentId)
+    }
 
     // Notify renderer
     this.notifyRenderer('agent:restarted', agentId, 'active', pid ?? null)
@@ -258,8 +296,27 @@ export class AgentOrchestrator {
     const outputChanged = hasNewFindings
 
     // ── Action layer ───────────────────────────────────────────
-    // Update agent status
-    this.db.updateAgent(agentId, { status: 'idle', pid: null, last_run_at: completedAt })
+    // Update agent status (and capture runtime-allocated conversation IDs)
+    const updates: Parameters<DatabaseService['updateAgent']>[1] = { status: 'idle', pid: null, last_run_at: completedAt }
+    if (agent && !agent.provider_session_id) {
+      const providerId = (agent.provider as string) || 'claude'
+      const backend = findProviderRunner(providerId)?.sessionBackend
+      if (backend?.capture) {
+        const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+        const capturedId = backend.capture({
+          cwd,
+          startedAt,
+          excludeIds: collectProviderExcludeIds(this.db, providerId, agentId)
+        })
+        if (capturedId) {
+          updates.provider_session_id = capturedId
+        }
+      }
+    }
+    this.db.updateAgent(agentId, updates)
+    if (updates.provider_session_id) {
+      clearProviderLaunchExclusions(this.db, agentId)
+    }
     this.notifyRenderer('agent:restarted', agentId, 'idle', null)
 
     if (isError) {

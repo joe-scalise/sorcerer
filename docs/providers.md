@@ -26,6 +26,24 @@ Sorcerer pop-outs and browser/Android terminal streaming use the same PTY and wo
 
 Reference: [GitHub CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference). Sorcerer inspects help to support both legacy UUID creation (tested with 1.0.24) and current `--session-id` creation (tested with 1.0.98).
 
+## Antigravity CLI
+
+Install the Antigravity CLI (`agy`) and sign in using its built-in Google OAuth flow (stored in your OS keyring) or configure `GEMINI_API_KEY` in your environment. Sorcerer locates `agy` on `PATH` as well as standard install locations (`%LOCALAPPDATA%\agy\bin\agy.exe` on Windows, `~/.local/bin/agy`, `/opt/homebrew/bin/agy`, and `/usr/local/bin/agy` on macOS/Linux). Sorcerer does not manage or copy Antigravity credentials.
+
+In Sorcerer, open **Settings → Providers**, refresh, and choose **Antigravity CLI** when creating a Project session. You can set it as the default provider. Sorcerer discovers available models by running `agy models` and parsing its model list; leave the model empty to use Antigravity's CLI default, pick a discovered model, or enter a custom model slug.
+
+Antigravity CLI allocates its own conversation UUID when a fresh session starts. Sorcerer captures that conversation identity automatically when a single unambiguous CLI conversation is created for the session's folder, then resumes the exact conversation with `--conversation <UUID>` after verifying that the conversation exists and belongs to the same working directory. New Session / restart starts a fresh conversation without `--continue` or `-c`. Existing Antigravity CLI conversations can be imported through Sorcerer's session import dialog. If a saved conversation is missing or belongs to another folder, resume is blocked so Sorcerer never attaches to the wrong history.
+
+Antigravity conversation metadata is read read-only from `~/.gemini/antigravity-cli/conversation_summaries.db` and checked against non-symlink backing files in `~/.gemini/antigravity-cli/conversations/`. Only root CLI conversations (`app_data_dir = 'antigravity-cli'` with no parent conversation) are considered; Antigravity Desktop App conversations and subagent threads are excluded.
+
+The unattended toggle passes `--dangerously-skip-permissions`, auto-approving all tool permission requests without prompting. With the toggle off, Antigravity CLI's normal permission prompts apply. Standalone Agents support interactive sessions and scheduled missions via `-p`.
+
+Unsupported facets are explicit: Antigravity CLI uses its own MCP configuration and instruction files rather than Sorcerer's per-launch MCP Config or appended System Prompt fields, and Claude-specific team/task views and Claude native remote control are not provided. Sorcerer pop-outs, Quick Notes, and browser/Android terminal streaming work normally over the PTY.
+
+## Deprecated providers
+
+**Gemini CLI (`gemini`)** has been deprecated in Sorcerer and replaced by **Antigravity CLI (`agy`)**. New sessions and agents can no longer be launched with Gemini CLI. Existing legacy Gemini CLI sessions remain visible so you can inspect session info, read Quick Notes, archive them, or remove them from Sorcerer without deleting project files or CLI history. To continue working in those projects, create a new session with Antigravity CLI.
+
 ## Adding another provider
 
 The [backend architecture proposal](plans/2026-04-20-provider-backend-architecture.md) describes the long-term direction. The current extension points are:
@@ -36,4 +54,4 @@ The [backend architecture proposal](plans/2026-04-20-provider-backend-architectu
 4. Check Project create/restart/resume, diagnostics, import, experimental Agent start/resume/restart and scheduled missions. Verify executable discovery and quoted paths on each supported OS. Exercise upgrade from an existing cached registry.
 5. Test malformed/missing/mismatched identities and independent histories sharing one directory. Verify actual installed CLI flags and storage metadata against current official documentation. Update this guide and curated release notes.
 
-Copilot is the first implementation of this session-backend facet. Older providers still use compatibility paths; a full migration is not implied.
+Copilot and Antigravity CLI use this session-backend facet. Older providers still use compatibility paths; a full migration is not implied.

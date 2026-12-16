@@ -64,6 +64,7 @@ import {
   getUserInfo,
   getNetworkIp,
   hasClaudeConversation,
+  agentHasConversation,
   getSessionResumeHealth,
   getSessionResumeHealthBatch,
   getSessionDiagnostics,
@@ -473,8 +474,8 @@ export function registerIPC(
     return getSessionResumeHealth(services, sessionId)
   })
 
-  ipcMain.handle('session:resume-health-batch', (_event, sessionIds: unknown) => {
-    return getSessionResumeHealthBatch(services, sessionIds)
+  ipcMain.handle('session:resume-health-batch', (_event, sessionIds: unknown, mode?: unknown) => {
+    return getSessionResumeHealthBatch(services, sessionIds, mode)
   })
 
   ipcMain.handle('session:diagnostics', (_event, sessionId: string) => {
@@ -645,10 +646,7 @@ export function registerIPC(
   })
 
   ipcMain.handle('agent:has-conversation', (_event, agentId: string) => {
-    if (!getFeatureFlags(dbService).standaloneAgents) return false
-    const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
-    if (!fs.existsSync(cwd)) return false
-    return hasClaudeConversation(cwd)
+    return agentHasConversation(services, agentId)
   })
 
   ipcMain.handle('agent:restart', (_event, agentId: string) => {

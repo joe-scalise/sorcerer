@@ -161,13 +161,14 @@ function projectQueries(sessions: Session[], expanded: boolean) {
   for (const s of sessions) {
     if (s.type === 'quick-terminal' || (s.status === 'archived' && !expanded)) continue
     const codex = s.provider === 'codex'
+    const capturesIdentity = codex || s.provider === 'antigravity'
     health.push({
       id: s.id,
       key: JSON.stringify([s.status, s.provider, s.pid, s.started_at, s.last_exited_at, s.worktree_path,
         s.provider_session_id, s.provider_session_captured_at,
         s.claude_session_id, s.provider_session_source, s.resume_status, s.resume_reason,
         (!s.provider || s.provider === 'claude') && (cwdCounts.get(s.worktree_path) ?? 0) > (s.status === 'archived' ? 0 : 1)]),
-      interval: codex && s.status !== 'archived' && s.resume_status === 'launching' ? 5000 : undefined
+      interval: capturesIdentity && s.status !== 'archived' && s.resume_status === 'launching' ? 5000 : undefined
     })
     if (codex && s.status !== 'archived' && s.provider_session_id) {
       agents.push({

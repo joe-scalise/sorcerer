@@ -193,7 +193,7 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
       restart: (sessionId: string) => rpc('session:restart', sessionId),
       resume: (sessionId: string) => rpc('session:resume', sessionId),
       resumeHealth: (sessionId: string) => rpc('session:resume-health', sessionId),
-      resumeHealthBatch: (sessionIds: string[]) => rpc('session:resume-health-batch', sessionIds),
+      resumeHealthBatch: (sessionIds: string[], mode?: 'workspace') => rpc('session:resume-health-batch', sessionIds, mode),
       diagnostics: (sessionId: string) => rpc('session:diagnostics', sessionId),
       listProviderSubAgents: (sessionId: string) => rpc('session:list-provider-subagents', sessionId),
       setTeam: (sessionId: string, teamName: string | null) => rpc('session:set-team', sessionId, teamName),

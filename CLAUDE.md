@@ -5,7 +5,7 @@
 Sorcerer is a desktop workbench for AI command-line coding tools. It is NOT an IDE and must never become one.
 
 ### What Sorcerer IS
-- A mission control for AI coding agents (Claude Code, Codex, Gemini CLI, Aider, etc.)
+- A mission control for AI coding agents (Claude Code, Antigravity CLI, Codex, Copilot CLI, OpenCode, etc.)
 - A multi-session orchestration tool for vibe coders and AI-first developers
 - A place to manage, monitor, and direct AI work across projects and branches
 

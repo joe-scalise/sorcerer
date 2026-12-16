@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { SearchIcon, FolderIcon, BotIcon, SessionWindowIcon } from './icons'
+import { SearchIcon, FolderIcon, GroupIcon, BotIcon, SessionWindowIcon } from './icons'
 import { useUIStore } from '../stores/useUIStore'
 import { useProjectStore } from '../stores/useProjectStore'
 import { useSessionStore } from '../stores/useSessionStore'
@@ -15,13 +15,16 @@ export function SearchBar({ children }: { children: ReactNode }) {
   const visible = searchOpen || Boolean(searchQuery)
   const searching = Boolean(searchQuery.trim())
   const projects = useProjectStore(s => searching ? s.projects : null)
+  const groups = useProjectStore(s => searching ? s.groups : null)
   const sessions = useSessionStore(s => searching ? s.sessions : null)
   const agents = useAgentStore(s => searching && getFeatures().standaloneAgents ? s.agents : null)
+  const agentGroups = useAgentStore(s => searching && getFeatures().standaloneAgents ? s.groups : null)
   const inputRef = useRef<HTMLInputElement>(null)
   const toggleRef = useRef<HTMLButtonElement>(null)
   const [cursor, setCursor] = useState(0)
   const results = useMemo(() => projects && sessions
-    ? searchWorkspace(searchQuery, projects, sessions, agents ?? []) : [], [searchQuery, projects, sessions, agents])
+    ? searchWorkspace(searchQuery, projects, sessions, agents ?? [], groups ?? [], agentGroups ?? [])
+    : [], [searchQuery, projects, sessions, agents, groups, agentGroups])
   const index = Math.min(cursor, results.length - 1)
   const selected = results[index]
 
@@ -39,6 +42,10 @@ export function SearchBar({ children }: { children: ReactNode }) {
   }, [index, selected])
 
   function choose(item: SidebarMatch) {
+    if (item.type === 'group') {
+      useUIStore.getState().openWorkspace(item.id)
+      return
+    }
     if (item.type !== 'project') {
       closeSearch()
       void activateSession(item.id)
@@ -79,7 +86,7 @@ export function SearchBar({ children }: { children: ReactNode }) {
             }}
           />
           <span hidden id="workspace-search-help">
-            Search by name, branch, provider or model. Use Up and Down to move, Enter to open and Escape to clear or close.
+            Search by group, name, branch, provider or model. Use Up and Down to move, Enter to open and Escape to clear or close.
           </span>
           <button
             className="search-clear"
@@ -109,10 +116,10 @@ export function SearchBar({ children }: { children: ReactNode }) {
           <span role="status">{results.length === 0 ? 'No matches' : `${results.length} ${results.length === 1 ? 'match' : 'matches'}`}</span>
           {selected && <span>↑ ↓ Move · Enter Open</span>}
         </div>
-        {!selected && <p className="workspace-search-hint">Try a project, branch, provider or model.</p>}
+        {!selected && <p className="workspace-search-hint">Try a group, project, branch, provider or model.</p>}
         <div className="workspace-matches" id="workspace-matches" role="listbox" aria-label="Search results">
           {results.map((item, i) => {
-            const Icon = item.type === 'project' ? FolderIcon : item.type === 'agent' ? BotIcon : SessionWindowIcon
+            const Icon = item.type === 'group' ? GroupIcon : item.type === 'project' ? FolderIcon : item.type === 'agent' ? BotIcon : SessionWindowIcon
             return (
               <div key={item.type + item.id} id={`search-match-${i}`} role="option" aria-selected={index === i}
                 className="workspace-match" title={item.name + '\n' + item.context}

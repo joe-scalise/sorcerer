@@ -43,7 +43,7 @@ function useSidebarWidthLimit() {
 
 export function Sidebar() {
   const {
-    sidebarCollapsed, sidebarHidden, toggleSidebarCollapse,
+    sidebarCollapsed, sidebarHidden, toggleSidebarCollapse, groupShadows,
     sidebarWidth, setSidebarWidth, agentPaneHeight, setAgentPaneHeight, searchQuery, searchOpen
   } = useUIStore()
   const maxWidth = useSidebarWidthLimit()
@@ -185,6 +185,7 @@ export function Sidebar() {
 
   return (
     <aside
+      data-group-shadows={groupShadows || undefined}
       className={`sidebar${sidebarCollapsed ? ' sidebar--collapsed' : ''}${initialMode === null ? ' sidebar--settled' : ''}`}
       ref={sidebarRef}
       style={sidebarCollapsed ? undefined : { width: liveSidebarWidth, minWidth: liveSidebarWidth }}

@@ -1,7 +1,8 @@
 import { create } from 'zustand'
 import type { SessionResumeHealth } from '../types'
 
-// The overview only displays checks already performed by the project tree.
+// The unfiltered overview shares checks already performed by the project tree.
+// Explicit group checks use a separate, stricter snapshot.
 // Never substitute a cached result for the launch-time safety check.
 type Checks = Record<string, Record<string, SessionResumeHealth>>
 export const useResumeChecks = create<Checks>(() => ({}))

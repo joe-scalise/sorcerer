@@ -6,7 +6,7 @@ import { useProjectStore } from '../stores/useProjectStore'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useUIStore, getAllSessionIds, findLeafBySession } from '../stores/useUIStore'
 import { useTeamStore } from '../stores/useTeamStore'
-import { ChevronIcon, GroupIcon, TerminalIcon, ShellPromptIcon, UserIcon, MoreHorizontalIcon, NotesIcon, WifiIcon, ChevronsCollapseIcon, ChevronsExpandIcon, PlusIcon, AlertTriangleIcon, BotIcon, FolderPlusIcon } from './icons'
+import { ChevronIcon, TerminalIcon, ShellPromptIcon, UserIcon, MoreHorizontalIcon, NotesIcon, WifiIcon, ChevronsCollapseIcon, ChevronsExpandIcon, PlusIcon, AlertTriangleIcon, BotIcon, FolderPlusIcon } from './icons'
 import { useQuickNotesStore } from '../stores/useQuickNotesStore'
 import { StatusDot } from './StatusDot'
 import { Tooltip } from './Tooltip'
@@ -40,14 +40,20 @@ function formatSessionChangeSummaryTooltip(status: { added: number; deleted: num
 }
 
 function formatResumeWarning(health: SessionResumeHealth | null | undefined): string | null {
-  if (!health || health.canResume || health.restartOnly || !health.reason) return null
+  if (!health || health.canResume || health.restartOnly || health.deprecated || !health.reason) return null
   return [health.reason, ...health.guidance].join(' ')
 }
 
-function getResumeStateLabel(session: Session): string | null {
+function getResumeStateLabel(session: Session, resumeHealth?: SessionResumeHealth | null): string | null {
+  if (session.provider === 'gemini' || resumeHealth?.deprecated) {
+    return session.resume_reason || resumeHealth?.reason || 'Gemini CLI has been deprecated in Sorcerer.'
+  }
   if (session.resume_status === 'launching') {
     if (session.provider === 'codex') {
       return session.resume_reason || 'Capturing Codex thread identity.'
+    }
+    if (session.provider === 'antigravity') {
+      return session.resume_reason || 'Capturing Antigravity conversation identity.'
     }
     return session.resume_reason || 'Resume state is still being prepared.'
   }
@@ -516,9 +522,15 @@ const SessionRow = memo(function SessionRow({
                   <span className="tree-meta-badge">direct</span>
                 )}
                 {session.branch && <span className="tree-meta-text">{session.branch}</span>}
-                {getResumeStateLabel(session) && !(session.provider === 'codex' && session.resume_status === 'launching' && resumeHealth?.canResume) && (
-                  <Tooltip label={getResumeStateLabel(session)!}>
-                    <span className="tree-resume-state">{session.resume_status === 'unsupported' ? 'restart only' : 'capturing'}</span>
+                {getResumeStateLabel(session, resumeHealth) && !((session.provider === 'codex' || session.provider === 'antigravity') && session.resume_status === 'launching' && resumeHealth?.canResume) && (
+                  <Tooltip label={getResumeStateLabel(session, resumeHealth)!}>
+                    <span className="tree-resume-state">
+                      {session.provider === 'gemini' || resumeHealth?.deprecated
+                        ? 'deprecated'
+                        : session.resume_status === 'unsupported'
+                          ? 'restart only'
+                          : 'capturing'}
+                    </span>
                   </Tooltip>
                 )}
                 {visibleProviderSubAgents.length > 0 && (
@@ -1083,10 +1095,7 @@ function GroupItem({
                 onClick={(e) => e.stopPropagation()}
               />
             ) : (
-              <>
-                <GroupIcon className="tree-group-marker" />
-                <span className="tree-label tree-label--group">{group.name}</span>
-              </>
+              <span className="tree-label tree-label--group" title={group.name}>{group.name}</span>
             )}
           </div>
           <div className="tree-item-meta tree-item-meta--empty" aria-hidden="true" />

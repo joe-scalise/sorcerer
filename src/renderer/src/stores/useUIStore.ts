@@ -44,6 +44,10 @@ export const AGENT_PANE_MIN = 120
 export const AGENT_PANE_DEFAULT = 240
 
 interface UIState {
+  workspaceTarget: { groupId?: string } | null
+  openWorkspace: (groupId?: string) => void
+  closeWorkspace: () => void
+
   activeDialog: DialogType
   dialogTargetId: string | null
   dialogClosing: boolean
@@ -120,6 +124,8 @@ interface UIState {
   removePoppedOut: (id: string) => void
 
   // Display preferences
+  groupShadows: boolean
+  setGroupShadows: (enabled: boolean) => void
   showProviderBadges: boolean
   setShowProviderBadges: (v: boolean) => void
 }
@@ -280,6 +286,9 @@ let dialogCloseTimer: ReturnType<typeof setTimeout> | undefined
 export const useUIStore = create<UIState>()(
   persist(
     (set, get) => ({
+      workspaceTarget: null,
+      openWorkspace: (groupId) => set({ workspaceTarget: { groupId }, searchOpen: false, searchQuery: '' }),
+      closeWorkspace: () => set({ workspaceTarget: null }),
       activeDialog: null,
       dialogTargetId: null,
       dialogClosing: false,
@@ -521,6 +530,8 @@ export const useUIStore = create<UIState>()(
         return { poppedOutSessionIds: next }
       }),
 
+      groupShadows: false,
+      setGroupShadows: (groupShadows) => set({ groupShadows }),
       showProviderBadges: true,
       setShowProviderBadges: (v) => set({ showProviderBadges: v })
     }),
@@ -536,6 +547,7 @@ export const useUIStore = create<UIState>()(
         sidebarCollapsed: state.sidebarCollapsed,
         sidebarWidth: state.sidebarWidth,
         agentPaneHeight: state.agentPaneHeight,
+        groupShadows: state.groupShadows,
         showProviderBadges: state.showProviderBadges,
         sidebarSelection: state.sidebarSelection,
         splitRoot: state.splitRoot,

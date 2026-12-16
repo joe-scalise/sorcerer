@@ -46,8 +46,11 @@ export function NewSessionDialog() {
   // Follow its recommendation until the user makes a choice.
   const model = modelOverride ?? selectedProvider?.defaultModel ?? ''
 
-  const effectiveProjectId = dialogTargetId || projectId
-  const project = projects.find((p) => p.id === effectiveProjectId)
+  const groupId = dialogTargetId?.startsWith('group:') ? dialogTargetId.slice(6) : null
+  const choices = groupId ? projects.filter(p => p.group_id === groupId) : projects
+  const fixedProjectId = groupId ? null : dialogTargetId
+  const project = choices.find(p => p.id === (fixedProjectId || projectId))
+  const effectiveProjectId = project?.id || ''
 
   useEffect(() => {
     if (!open || providersLoading || provider || !defaultProvider) return
@@ -85,8 +88,8 @@ export function NewSessionDialog() {
   const bypassHint =
     provider === 'claude'
       ? 'Claude skips permission prompts and can run tools without asking.'
-      : provider === 'gemini'
-        ? 'Gemini automatically approves tool actions without asking.'
+      : provider === 'antigravity'
+        ? 'Antigravity CLI auto-approves all tool permission requests without asking.'
         : provider === 'codex'
           ? 'Codex skips approval prompts and disables sandbox restrictions.'
           : 'Automatically approves tool actions where supported by this provider.'
@@ -158,15 +161,16 @@ export function NewSessionDialog() {
       <form onSubmit={handleSubmit}>
         <fieldset disabled={submitting} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
         <DialogField label="Project">
-          {dialogTargetId ? (
+          {fixedProjectId ? (
             <div className="dialog-readonly">{project?.name || 'Unknown'}</div>
           ) : (
             <DialogSelect
-              value={projectId}
+              ariaLabel="Project"
+              value={effectiveProjectId}
               onChange={setProjectId}
               options={[
                 { value: '', label: 'Select a project...' },
-                ...projects.map((p) => ({ value: p.id, label: p.name }))
+                ...choices.map((p) => ({ value: p.id, label: p.name }))
               ]}
             />
           )}

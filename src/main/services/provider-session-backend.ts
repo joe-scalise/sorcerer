@@ -1,7 +1,13 @@
 /** Provider-owned plans; the host owns database writes and PTY processes. */
 export interface ProviderSessionPlan {
-  id: string
+  id?: string
   args: string[]
+}
+
+export interface ProviderSessionCaptureContext {
+  cwd: string
+  startedAt?: number | null
+  excludeIds?: ReadonlySet<string>
 }
 
 export interface ProviderExternalSession {
@@ -18,5 +24,6 @@ export interface ProviderSessionBackend {
   fresh(): Promise<ProviderSessionPlan>
   resume(id: string | null | undefined, cwd: string): ProviderSessionPlan
   validate(id: string | null | undefined, cwd: string): boolean
+  capture?(context: ProviderSessionCaptureContext): string | null
   discover(): ProviderExternalSession[]
 }

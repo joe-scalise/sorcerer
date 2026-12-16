@@ -85,6 +85,17 @@ it('uses the desktop sidebar checks for remote subagents and batched recovery', 
   await expect(remote.session.listProviderSubAgents(ids[0])).resolves.toEqual([])
 })
 
+it('requests strict group checks over desktop and browser without changing ordinary resume checks', async () => {
+  db.addProject('p', 'Workspace', directory)
+  const row = { id: 's', name: 'Write docs', project_id: 'p', branch: '', worktree_path: directory, status: 'idle' }
+  db.addSession({ ...row, provider: 'claude' })
+  expect((await remote.session.resumeHealthBatch(['s']))[0]?.canResume).toBe(true)
+  const strict = await remote.session.resumeHealthBatch(['s'], 'workspace')
+  expect(strict).toEqual(await ipc('session:resume-health-batch', ['s'], 'workspace'))
+  expect(strict[0]).toMatchObject({ canResume: false, workspace: 'conversation' })
+  expect(db.getSession('s')?.claude_session_id).toBeFalsy()
+})
+
 it('honors attached terminals and stale confirmations across desktop and browser Workspace actions', async () => {
   db.addProject('p', 'Workspace', directory)
   const data = { project_id: 'p', branch: 'main', worktree_path: directory, status: 'idle' }

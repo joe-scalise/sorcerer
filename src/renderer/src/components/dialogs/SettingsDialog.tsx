@@ -14,6 +14,7 @@ import { gravatarUrl } from '../SidebarFooter'
 import { Tooltip } from '../Tooltip'
 import { DialogSelect } from '../DialogSelect'
 import { saveAnimationSetting, useAnimationSettings } from '../../hooks/useAnimationSettings'
+import { useSessionHistory } from '../../stores/useSessionHistory'
 import { useProviders } from '../../hooks/useProviders'
 import { useDialogFocus } from '../../hooks/useDialogFocus'
 import { UpdateActions, UpdateSummary } from '../Updates'
@@ -1041,13 +1042,14 @@ function GeneralTab() {
           Reset
         </button>
       </SettingRow>}
-      <SettingRow label="Clear local UI state" description="Clear locally stored UI preferences and cached window state">
+      <SettingRow label="Clear local UI state" description="Clear local UI preferences, cached window state and session visits">
         <button
           className="settings-action-btn settings-action-btn--danger"
           type="button"
           onClick={() => {
             localStorage.removeItem('sorcerer-ui-store')
             localStorage.removeItem('sorcerer-stats-pinned')
+            useSessionHistory.getState().clear()
           }}
         >
           Clear UI State
@@ -1262,6 +1264,7 @@ function KeybindingsTab() {
 
 function AppearanceTab() {
   const [themeId, setThemeId] = useSetting('theme', 'default')
+  const { groupShadows, setGroupShadows } = useUIStore()
   const { emptyAnimation, particlesEnabled, particleIntensity } = useAnimationSettings()
   const themes = Object.values(THEMES)
 
@@ -1295,6 +1298,10 @@ function AppearanceTab() {
         ))}
       </div>
 
+      <SectionTitle>Sidebar</SectionTitle>
+      <SettingRow label="Group shadows" description="Add a subtle background and shadow to group headings">
+        <Toggle checked={groupShadows} onChange={setGroupShadows} label="Group shadows" />
+      </SettingRow>
       <SectionTitle>Animation</SectionTitle>
       <SettingRow label="Empty window" description="Shown when you close Workspace with no session selected">
         <DialogSelect ariaLabel="Empty window animation" value={emptyAnimation} style={{ width: 152 }}

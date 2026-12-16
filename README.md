@@ -30,7 +30,7 @@ automatically add an application-launcher entry.
 **Android companion:** Sideloadable Sorcerer Remote APKs use independent
 `android-v*` releases. See the [Android setup guide](docs/android.md).
 
-Requires a supported AI CLI tool installed, such as [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Gemini CLI, Codex CLI, OpenCode, or GitHub Copilot CLI. See the [provider setup guide](docs/providers.md).
+Requires a supported AI CLI tool installed, such as [Claude Code](https://docs.anthropic.com/en/docs/claude-code), Antigravity CLI, Codex CLI, OpenCode, or GitHub Copilot CLI. See the [provider setup guide](docs/providers.md).
 
 > **Authentication:** Sign in using your CLI provider's documented method and account plan. Copilot CLI uses its own GitHub authentication; Sorcerer does not require a separate API key or copy credentials.
 
@@ -38,10 +38,13 @@ Requires a supported AI CLI tool installed, such as [Claude Code](https://docs.a
 
 ## Features
 
-- **Workspace** — Click Workspace in the title bar to filter sessions by project and status. Review highlights idle sessions with nonzero exits or known resume warnings. With no split open, choose Pair sessions, pick the left and right sessions, then open the split. Neither session is restarted.
+- **Workspace** — Open Workspace from the title bar to filter sessions by group, project or status. **Review** highlights idle sessions with nonzero exits or known resume warnings. With no split open, choose **Pair sessions**, pick the left and right sessions, then open the split. Neither session is restarted.
+- **Project groups** — Type a group name in **Ctrl+K** or choose **Open in Workspace** from the group menu. The sessions you visited most recently appear first. **New session** uses the group's only project or asks you to choose one from the group. To shade the headings, enable **Settings → Appearance → Sidebar → Group shadows**.
+- **Returning to a group** — **Focus** takes you to a running CLI. **Resume available** means Sorcerer found the saved conversation in its folder and verified the recorded branch, if any. **New session only** means the provider requires a fresh conversation. Inspect warnings before continuing. **Check again** refreshes the group after a checkout changes. Selecting an idle row opens its details without starting a CLI.
+- **Workspace → History** — Follow the lines between sessions, see how long you were away and select a visit to open the session in its current state. Filtering preserves gaps between visits. History starts with new switches in the main window and keeps up to 120 local session IDs and timestamps on this device. It stores no terminal output, prompts or notes. Pause recording or clear visits from History. Archived sessions stay hidden until restored.
 - **Session cleanup** — In Workspace, open **…** on an idle session to **Archive** it with its Quick Notes. Restore it from **Archived** without starting the CLI. In the sidebar or Workspace, **Remove from Sorcerer** permanently removes only the Sorcerer entry and its Quick Notes. Exit the CLI and close attached terminals first. Your CLI history, project files, worktrees and branches stay intact. Sorcerer does not commit, push or reclaim worktree disk space during removal.
 - **Empty window** — Close Workspace with **×** and reopen it from the title bar. Choose **ASCII lightning**, **Particles** or **Off** in **Settings → Appearance → Empty window**.
-- **Quick switch** — Press Ctrl+K and type a project, session, branch, provider or model. Combine terms to narrow the list. Use the arrow keys and Enter to open a result. Escape clears the query, then closes search.
+- **Quick switch** — Press Ctrl+K and type a group, project, session, branch, provider or model. Combine terms to narrow the list. Use the arrow keys and Enter to open a result. Escape clears the query, then closes search.
 - **Multi-session management** — Run multiple AI agent sessions side-by-side with persistent terminals
 - **Project & worktree isolation** — Automatically create git worktrees so each session works in its own branch
 - **Split view** — Adding or closing panels shares space evenly within each row or column. Drag a divider to keep a custom split. Double-click it to equalize its neighbors, or choose **Balance Layout** from a panel menu to reset all sizes while keeping the arrangement. With a divider focused, use the arrow keys to resize or Enter to equalize. **Expand horizontally** and **Expand vertically** extend a panel across a neighboring split where the layout allows.
@@ -59,11 +62,11 @@ Standalone **Agents** are an optional experimental feature, disabled by default.
 
 ## Permissions
 
-Sorcerer exposes an unattended mode toggle. When enabled, it maps to the selected provider: Claude Code uses `--dangerously-skip-permissions`, Gemini CLI uses `--yolo`, Codex CLI uses `--dangerously-bypass-approvals-and-sandbox`, and Copilot CLI uses `--allow-all`. This can be toggled per session and per agent. Review each provider's documentation before enabling it.
+Sorcerer exposes an unattended mode toggle. When enabled, it maps to the selected provider: Claude Code uses `--dangerously-skip-permissions`, Antigravity CLI uses `--dangerously-skip-permissions`, Codex CLI uses `--dangerously-bypass-approvals-and-sandbox`, and Copilot CLI uses `--allow-all`. This can be toggled per session and per agent. Review each provider's documentation before enabling it.
 
 ## Terms of Service & Licensing
 
-Sorcerer is an independent orchestration workbench. It operates as a wrapper around existing CLI-based AI agents such as Claude Code, Gemini CLI, and Codex CLI.
+Sorcerer is an independent orchestration workbench. It operates as a wrapper around existing CLI-based AI agents such as Claude Code, Antigravity CLI, and Codex CLI.
 
 - **Independent Tool**: Sorcerer is not affiliated with, endorsed by, or sponsored by Anthropic, Google, OpenAI, or any other AI service provider.
 - **Provider Authentication**: Use a valid account and the authentication method supported by your CLI provider. Account permissions, model access, usage limits and billing remain controlled by that provider.

@@ -71,7 +71,8 @@ const api = {
     restart: (sessionId: string) => ipcRenderer.invoke('session:restart', sessionId),
     resume: (sessionId: string) => ipcRenderer.invoke('session:resume', sessionId),
     resumeHealth: (sessionId: string) => ipcRenderer.invoke('session:resume-health', sessionId) as Promise<SessionResumeHealth>,
-    resumeHealthBatch: (sessionIds: string[]) => ipcRenderer.invoke('session:resume-health-batch', sessionIds) as Promise<Array<SessionResumeHealth | null>>,
+    resumeHealthBatch: (sessionIds: string[], mode?: 'workspace') =>
+      ipcRenderer.invoke('session:resume-health-batch', sessionIds, mode) as Promise<Array<SessionResumeHealth | null>>,
     diagnostics: (sessionId: string) => ipcRenderer.invoke('session:diagnostics', sessionId) as Promise<{
       sessionId: string
       provider: string

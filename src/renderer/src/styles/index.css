@@ -646,15 +646,6 @@ body {
   margin-top: 12px;
 }
 
-.tree-item--group {
-  padding-left: 8px;
-  margin: 0;
-  border-radius: 0;
-  background: transparent;
-  border: none;
-  box-shadow: none;
-}
-
 .tree-item--folder-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -695,32 +686,6 @@ body {
   padding-left: 8px;
 }
 
-.tree-label--group {
-  font-size: 13.5px;
-  font-weight: 700;
-  letter-spacing: 0.08px;
-  color: var(--text-primary);
-  flex: 1;
-}
-
-.tree-group-marker {
-  width: 12px;
-  height: 12px;
-  color: var(--text-muted);
-  opacity: 0.6;
-  flex-shrink: 0;
-}
-
-.tree-group-count {
-  font-size: 9px;
-  font-family: var(--font-mono);
-  color: var(--text-tertiary);
-  background: var(--bg-hover);
-  padding: 1px 6px;
-  border-radius: 4px;
-  margin-left: auto;
-}
-
 .tree-item {
   display: flex;
   align-items: center;
@@ -738,13 +703,41 @@ body {
   background: var(--bg-hover);
 }
 
-.tree-item--folder-row:hover,
-.tree-item--group.tree-item--agent-row:hover {
+.tree-item--folder-row:hover {
   background: transparent;
 }
 
-.tree-item--group:hover {
-  background: transparent;
+.tree-item--group {
+  border-radius: 0;
+}
+
+:where(.sidebar[data-group-shadows]) .tree-item--group {
+  background: var(--surface-glass-faint);
+  box-shadow: 0 2px 5px rgb(0 0 0 / 16%);
+}
+
+.tree-item--group:is(:hover, :focus-within) {
+  background: var(--surface-glass-soft);
+}
+
+.tree-item--group .tree-item-tail {
+  flex-shrink: 0;
+}
+
+.tree-group-count {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+  padding: 1px 5px;
+}
+
+/* Empty groups have no chevron. Keep their counts in the same column. */
+.tree-group-count:last-child {
+  margin-right: calc(var(--sidebar-tail-size) + 8px);
+}
+
+.tree-item--group:is(:hover, :focus-within) :is(.tree-group-count, .tree-item-actions) {
+  color: var(--text-primary);
 }
 
 .tree-item--active {
@@ -820,6 +813,11 @@ body {
   transition: color 0.15s;
 }
 
+.tree-label--group {
+  font-size: 14px;
+  font-weight: 600;
+}
+
 .tree-label--session,
 .tree-label--agent {
   color: var(--text-secondary);
@@ -827,11 +825,6 @@ body {
 
 .tree-item:hover .tree-label {
   color: var(--text-primary);
-}
-
-.tree-item--group.tree-item--agent-row:hover .tree-label--group,
-.tree-item--folder-row:hover .tree-label--group {
-  color: var(--text-secondary);
 }
 
 .tree-item--active .tree-label {
@@ -1153,6 +1146,7 @@ body {
   bottom: -1px;
 }
 
+.tree-item--group.tree-item--drop-inside,
 .tree-item--drop-inside {
   background: var(--accent-glow);
 }
@@ -2626,6 +2620,10 @@ select.dialog-input option {
 
 .import-session-card__provider--codex {
   color: var(--status-waiting);
+}
+
+.import-session-card__provider--antigravity {
+  color: var(--accent);
 }
 
 .import-session-card__meta-row,

@@ -47,10 +47,25 @@ export async function claudeModels(dir = process.env.CLAUDE_CONFIG_DIR || path.j
 }
 
 export function parseModelList(id: string, output: string): string[] {
-  const lines = stripVTControlCharacters(output).split(/\r?\n/).map(line => line.trim())
-  if (id === 'opencode') return lines.filter(line => line.includes('/') && modelId(line))
-  const models = lines.map(line => line.match(/^(auto|gemini-[\w.-]+)(?:\s+\(.*\))?$/)?.[1]).filter(modelId)
-  return models.includes('auto') ? ['auto', ...models.filter(m => m !== 'auto')] : models
+  const lines = stripVTControlCharacters(output).split(/\r?\n/)
+  if (id === 'opencode') {
+    return lines.map(line => line.trim()).filter(line => line.includes('/') && modelId(line))
+  }
+  if (id === 'antigravity') {
+    const seen = new Set<string>()
+    const models: string[] = []
+    for (const rawLine of lines) {
+      const tabIndex = rawLine.indexOf('\t')
+      if (tabIndex <= 0) continue
+      const slug = rawLine.slice(0, tabIndex).trim()
+      const label = rawLine.slice(tabIndex + 1).trim()
+      if (!slug || !label || !modelId(slug) || seen.has(slug)) continue
+      seen.add(slug)
+      models.push(slug)
+    }
+    return models
+  }
+  return []
 }
 
 export async function localModels(id: string, help = ''): Promise<string[]> {
@@ -61,13 +76,14 @@ export async function localModels(id: string, help = ''): Promise<string[]> {
 }
 
 export async function cliModels(id: string, binary: string, help: string, signal: AbortSignal): Promise<string[]> {
-  const args = id === 'gemini' && help.includes('--list-models') ? ['--list-models']
+  const args = id === 'antigravity' && /(?:^|\n)\s*models\b/.test(help) ? ['models']
     : id === 'opencode' && /\bopencode models\b/.test(help) ? ['models'] : null
   if (!args || signal.aborted) return []
   const shell = /\.(cmd|bat)$/i.test(binary)
+  const timeout = id === 'antigravity' ? 20000 : 6000
   return new Promise(resolve => {
     const child = execFile(shell ? '"' + binary + '"' : binary, args, {
-      shell, signal, windowsHide: true, timeout: 6000, encoding: 'utf8', cwd: os.homedir()
+      shell, signal, windowsHide: true, timeout, encoding: 'utf8', cwd: os.homedir()
     }, (error, stdout) => resolve(error ? [] : parseModelList(id, stdout)))
     child.stdin?.end()
   })
