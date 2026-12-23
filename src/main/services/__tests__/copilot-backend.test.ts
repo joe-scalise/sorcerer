@@ -83,6 +83,13 @@ describe('Copilot launch options', () => {
     expect(runner.resolveBinary()).toBe(process.execPath)
     expect(runner.getArgs({ mission: 'quoted "input" & data', bypassPermissions: true })[0]).toBe(loader)
     expect(runner.probeArgs()).toEqual([loader, '--help'])
+    vi.stubEnv('COPILOT_AUTO_UPDATE', '')
+    delete process.env.COPILOT_AUTO_UPDATE
+    expect(runner.getEnv('one')).toEqual({
+      COPILOT_AUTO_UPDATE: 'false',
+      ELECTRON_RUN_AS_NODE: '1'
+    })
+    vi.stubEnv('COPILOT_AUTO_UPDATE', 'true')
     expect(runner.getEnv('one')).toEqual({ ELECTRON_RUN_AS_NODE: '1' })
   })
   it('supports the legacy UUID flag as well as the current exact-session flag', async () => {
@@ -97,7 +104,12 @@ describe('Copilot launch options', () => {
   it('uses native model and interactive permission defaults without global history selection', () => {
     const runner = new CopilotRunner()
     expect(runner.getArgs({ hasHistory: true })).toEqual(['--no-auto-update'])
+    vi.stubEnv('COPILOT_AUTO_UPDATE', '')
+    delete process.env.COPILOT_AUTO_UPDATE
+    expect(runner.getEnv('one')).toEqual({ COPILOT_AUTO_UPDATE: 'false' })
+    vi.stubEnv('COPILOT_AUTO_UPDATE', 'true')
     expect(runner.getEnv('one')).toEqual({})
+    vi.unstubAllEnvs()
     expect(runner.capabilities.supportsSystemPrompt).toBe(false)
     expect(runner.capabilities.supportsRemoteControl).toBe(false)
     expect(() => runner.getArgs({ mission: 'Check status', bypassPermissions: false })).toThrow('unattended mode')

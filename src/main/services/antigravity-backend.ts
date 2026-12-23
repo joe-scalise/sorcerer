@@ -3,7 +3,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { fileURLToPath } from 'url'
-import type { ProviderRunner } from './provider-runners'
+import { envDefault, type ProviderRunner } from './provider-runners'
 import type {
   ProviderExternalSession,
   ProviderSessionBackend,
@@ -343,6 +343,8 @@ export class AntigravityRunner implements ProviderRunner {
   }
 
   getEnv(_id: string): Record<string, string> {
-    return {}
+    return {
+      ...envDefault('AGY_CLI_DISABLE_AUTO_UPDATE', 'true')
+    }
   }
 }

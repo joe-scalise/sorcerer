@@ -34,6 +34,10 @@ export interface ProviderRunner {
   getEnv(id: string): Record<string, string>
 }
 
+export function envDefault(key: string, value: string): Record<string, string> {
+  return process.env[key] === undefined ? { [key]: value } : {}
+}
+
 export class ClaudeRunner implements ProviderRunner {
   id = 'claude'
   name = 'Claude Code'
@@ -104,7 +108,8 @@ export class ClaudeRunner implements ProviderRunner {
 
   getEnv(id: string): Record<string, string> {
     return {
-      CLAUDE_CODE_TASK_LIST_ID: id
+      CLAUDE_CODE_TASK_LIST_ID: id,
+      ...envDefault('DISABLE_AUTOUPDATER', '1')
     }
   }
 }
@@ -122,6 +127,11 @@ export class CodexRunner implements ProviderRunner {
   fallbackModels: string[] = []
 
   private _binary: string | null = null
+  private supportsConfigFlag = true
+
+  observeHelp(help: string): void {
+    this.supportsConfigFlag = /--config\b|-c\b/.test(help)
+  }
 
   resolveBinary(): string {
     if (this._binary) return this._binary
@@ -160,6 +170,9 @@ export class CodexRunner implements ProviderRunner {
     model?: string
   }): string[] {
     const args: string[] = []
+    if (this.supportsConfigFlag) {
+      args.push('-c', 'check_for_update_on_startup=false')
+    }
     // Closest equivalent to Claude's --dangerously-skip-permissions:
     // skip approvals and disable sandboxing for unattended runs.
     if (data.bypassPermissions) args.push('--dangerously-bypass-approvals-and-sandbox')
@@ -248,17 +261,13 @@ export class OpenCodeRunner implements ProviderRunner {
   }
 
   getEnv(_id: string): Record<string, string> {
-    return {}
+    return {
+      ...envDefault('OPENCODE_DISABLE_AUTOUPDATE', 'true')
+    }
   }
 }
 
-const runners: ProviderRunner[] = [
-  new ClaudeRunner(),
-  new AntigravityRunner(),
-  new CodexRunner(),
-  new OpenCodeRunner(),
-  new CopilotRunner()
-]
+let runners: ProviderRunner[] | null = null
 
 export const DEPRECATED_PROVIDER_IDS = new Set(['gemini'])
 
@@ -267,7 +276,7 @@ export function isDeprecatedProvider(id: string | null | undefined): boolean {
 }
 
 export function findProviderRunner(id: string): ProviderRunner | undefined {
-  return runners.find((r) => r.id === id)
+  return getProviderRunners().find((r) => r.id === id)
 }
 
 export function requireProviderRunner(id: string): ProviderRunner {
@@ -282,9 +291,15 @@ export function requireProviderRunner(id: string): ProviderRunner {
 }
 
 export function getProviderRunner(id: string): ProviderRunner {
-  return findProviderRunner(id) || runners[0]
+  return findProviderRunner(id) || getProviderRunners()[0]
 }
 
 export function getProviderRunners(): ProviderRunner[] {
-  return runners
+  return (runners ??= [
+    new ClaudeRunner(),
+    new AntigravityRunner(),
+    new CodexRunner(),
+    new OpenCodeRunner(),
+    new CopilotRunner()
+  ])
 }

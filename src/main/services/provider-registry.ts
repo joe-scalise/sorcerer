@@ -1,7 +1,7 @@
 import { cliModels, localModels } from './provider-models'
 import { probeProviderBinary } from './provider-probe'
 import { DatabaseService } from './database-service'
-import { getProviderRunners, type ProviderRunner } from './provider-runners'
+import { findProviderRunner, getProviderRunners, type ProviderRunner } from './provider-runners'
 
 const PROVIDER_REGISTRY_KEY = 'providerRegistry'
 const LEGACY_DEFAULT_MODEL_KEY = 'defaultModel'
@@ -90,7 +90,9 @@ export function refreshProviders(db: DatabaseService): Promise<ProviderRegistryE
     const entries: StoredProviderEntry[] = []
     for (const { defaultModel, isDefault, ...provider } of providers) {
       if (provider.supportsModelOverride && provider.binaryPath) {
-        const models = await cliModels(provider.id, provider.binaryPath, help.get(provider.id) || '', controller.signal).catch(() => [])
+        const runner = findProviderRunner(provider.id)
+        const env = { ...process.env, ...runner?.getEnv('provider-models') }
+        const models = await cliModels(provider.id, provider.binaryPath, help.get(provider.id) || '', controller.signal, env).catch(() => [])
         controller.signal.throwIfAborted()
         if (models.length) {
           provider.models = dedupeModels(models)

@@ -75,7 +75,13 @@ export async function localModels(id: string, help = ''): Promise<string[]> {
   return []
 }
 
-export async function cliModels(id: string, binary: string, help: string, signal: AbortSignal): Promise<string[]> {
+export async function cliModels(
+  id: string,
+  binary: string,
+  help: string,
+  signal: AbortSignal,
+  env: NodeJS.ProcessEnv = {}
+): Promise<string[]> {
   const args = id === 'antigravity' && /(?:^|\n)\s*models\b/.test(help) ? ['models']
     : id === 'opencode' && /\bopencode models\b/.test(help) ? ['models'] : null
   if (!args || signal.aborted) return []
@@ -83,7 +89,13 @@ export async function cliModels(id: string, binary: string, help: string, signal
   const timeout = id === 'antigravity' ? 20000 : 6000
   return new Promise(resolve => {
     const child = execFile(shell ? '"' + binary + '"' : binary, args, {
-      shell, signal, windowsHide: true, timeout, encoding: 'utf8', cwd: os.homedir()
+      shell,
+      signal,
+      windowsHide: true,
+      timeout,
+      encoding: 'utf8',
+      cwd: os.homedir(),
+      env: { ...process.env, ...env }
     }, (error, stdout) => resolve(error ? [] : parseModelList(id, stdout)))
     child.stdin?.end()
   })

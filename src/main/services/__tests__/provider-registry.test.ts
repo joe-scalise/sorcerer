@@ -119,3 +119,38 @@ it('makes detected providers available while waiting for an advertised model com
     execFile.mockReset()
   }
 })
+
+it('passes runner env defaults and preserves user overrides during non-PTY model discovery', async () => {
+  const modelCalls: Array<{ command: string; env?: NodeJS.ProcessEnv }> = []
+  const savedAgy = process.env.AGY_CLI_DISABLE_AUTO_UPDATE
+  const savedOpenCode = process.env.OPENCODE_DISABLE_AUTOUPDATE
+  delete process.env.AGY_CLI_DISABLE_AUTO_UPDATE
+  process.env.OPENCODE_DISABLE_AUTOUPDATE = 'false'
+  execFile.mockImplementation((command, args, options, cb) => {
+    if (args[0] === 'models') {
+      modelCalls.push({ command, env: (options as { env?: NodeJS.ProcessEnv }).env })
+      setImmediate(() => cb(null, '', ''))
+    } else {
+      setImmediate(() =>
+        cb(
+          null,
+          'Usage: cli\n  --model <model>\nCommands:\n  models  List models\n  opencode models',
+          ''
+        )
+      )
+    }
+    return { stdin: null }
+  })
+  try {
+    await refreshProviders(db)
+    expect(modelCalls).toHaveLength(2)
+    expect(modelCalls[0].env?.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true')
+    expect(modelCalls[1].env?.OPENCODE_DISABLE_AUTOUPDATE).toBe('false')
+  } finally {
+    execFile.mockReset()
+    if (savedAgy === undefined) delete process.env.AGY_CLI_DISABLE_AUTO_UPDATE
+    else process.env.AGY_CLI_DISABLE_AUTO_UPDATE = savedAgy
+    if (savedOpenCode === undefined) delete process.env.OPENCODE_DISABLE_AUTOUPDATE
+    else process.env.OPENCODE_DISABLE_AUTOUPDATE = savedOpenCode
+  }
+})

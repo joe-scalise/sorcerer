@@ -4,7 +4,7 @@ import path from 'path'
 import { randomUUID } from 'crypto'
 import { probeProviderBinary } from './provider-probe'
 import { parseDocument } from 'yaml'
-import type { ProviderRunner } from './provider-runners'
+import { envDefault, type ProviderRunner } from './provider-runners'
 import type { ProviderExternalSession, ProviderSessionBackend } from './provider-session-backend'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -153,6 +153,9 @@ export class CopilotRunner implements ProviderRunner {
     return [...(this.npmLoader ? [this.npmLoader] : []), '--help']
   }
   getEnv(_id: string): Record<string, string> {
-    return this.npmLoader ? { ELECTRON_RUN_AS_NODE: '1' } : {}
+    return {
+      ...envDefault('COPILOT_AUTO_UPDATE', 'false'),
+      ...(this.npmLoader ? { ELECTRON_RUN_AS_NODE: '1' } : {})
+    }
   }
 }

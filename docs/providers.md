@@ -40,6 +40,24 @@ The unattended toggle passes `--dangerously-skip-permissions`, auto-approving al
 
 Unsupported facets are explicit: Antigravity CLI uses its own MCP configuration and instruction files rather than Sorcerer's per-launch MCP Config or appended System Prompt fields, and Claude-specific team/task views and Claude native remote control are not provided. Sorcerer pop-outs, Quick Notes, and browser/Android terminal streaming work normally over the PTY.
 
+## Startup update checks
+
+To avoid startup update banners, prompts, and background `update.lock` races across launched terminals, provider probes, and model discovery, Sorcerer disables automatic startup update checks by default for active providers. Manual CLI updates (`claude update`, `agy update`, `opencode upgrade`, package managers, etc.) continue to work.
+
+| Provider | Default suppression | Mechanism | User override |
+|---|---|---|---|
+| **Claude Code** | `DISABLE_AUTOUPDATER=1` | Env var | Set `DISABLE_AUTOUPDATER=0` (or any value) in the environment inherited by Sorcerer |
+| **Antigravity CLI** | `AGY_CLI_DISABLE_AUTO_UPDATE=true` | Env var | Set `AGY_CLI_DISABLE_AUTO_UPDATE=false` in the environment inherited by Sorcerer |
+| **OpenCode** | `OPENCODE_DISABLE_AUTOUPDATE=true` | Env var | Set `OPENCODE_DISABLE_AUTOUPDATE=false` in the environment inherited by Sorcerer |
+| **GitHub Copilot CLI** | `--no-auto-update` and `COPILOT_AUTO_UPDATE=false` | CLI flag + env var | Set `COPILOT_AUTO_UPDATE=true` to override the env var (the `--no-auto-update` flag is still passed on launch) |
+| **Codex CLI** | `-c check_for_update_on_startup=false` | CLI flag | See caveat below; or set `check_for_update_on_startup = false` in `~/.codex/config.toml` |
+
+Environment defaults only apply when the variable is unset (`undefined`) in Sorcerer's inherited environment, so explicit user settings are preserved across sessions, probes, and non-PTY model discovery (`agy models`, `opencode models`). Sorcerer does not overwrite `OPENCODE_CONFIG_CONTENT` or use umbrella flags such as `DISABLE_UPDATES` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
+
+**Caveats:**
+- **Codex CLI:** Codex 0.177.1 accepts `-c check_for_update_on_startup=false` quietly without stderr warnings, though `-c`/`--config` is marked deprecated in `codex --help`. Sorcerer inspects `codex --help` and automatically stops passing `-c` if a future version removes `-c`/`--config`. If you prefer not to rely on `-c`, set `check_for_update_on_startup = false` in `~/.codex/config.toml`.
+- **GitHub Copilot CLI (npm installs):** According to `copilot help config`, npm/JS installs of Copilot only report that a newer version is available and require a manual `npm install` to update.
+
 ## Deprecated providers
 
 **Gemini CLI (`gemini`)** has been deprecated in Sorcerer and replaced by **Antigravity CLI (`agy`)**. New sessions and agents can no longer be launched with Gemini CLI. Existing legacy Gemini CLI sessions remain visible so you can inspect session info, read Quick Notes, archive them, or remove them from Sorcerer without deleting project files or CLI history. To continue working in those projects, create a new session with Antigravity CLI.
