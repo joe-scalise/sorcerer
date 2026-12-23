@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useProjectStore } from '../stores/useProjectStore'
 import { useUIStore } from '../stores/useUIStore'
 import { playAmbientMotion } from '../utils/ambientMotion'
@@ -46,15 +46,47 @@ export function boltFrame(seconds: number) {
   return chars.join('')
 }
 
-const AsciiBolt = memo(function AsciiBolt() {
+export const AsciiBolt = memo(function AsciiBolt({ className }: { className?: string }) {
   const art = useRef<HTMLPreElement>(null)
+  const loopRef = useRef<ReturnType<typeof playAmbientMotion> | null>(null)
+  const [paused, setPaused] = useState(false)
+
   useEffect(() => {
     const pre = art.current
     if (!pre) return
     const loop = playAmbientMotion(10, seconds => { pre.textContent = boltFrame(seconds) })
-    return loop.stop
+    loopRef.current = loop
+    return () => {
+      loopRef.current = null
+      loop.stop()
+    }
   }, [])
-  return <pre ref={art} className="ascii-bolt" aria-hidden="true" />
+
+  const togglePause = () => {
+    const next = !paused
+    setPaused(next)
+    if (next) loopRef.current?.pause()
+    else loopRef.current?.resume()
+  }
+
+  return (
+    <pre
+      ref={art}
+      className={className ? `ascii-bolt ${className}` : 'ascii-bolt'}
+      role="button"
+      tabIndex={0}
+      aria-pressed={paused}
+      aria-label={paused ? 'Resume ASCII animation' : 'Pause ASCII animation'}
+      title={paused ? 'Click to resume animation' : 'Click to pause animation'}
+      onClick={togglePause}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          togglePause()
+        }
+      }}
+    />
+  )
 })
 
 export function EmptyWindow({ animation }: { animation: 'ascii' | 'particles' | 'off' }) {

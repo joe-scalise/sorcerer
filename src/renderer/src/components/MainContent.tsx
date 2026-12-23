@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type DragEventHandler } from 'react'
 import { SplitContainer } from './SplitContainer'
 import { getApi } from '../api/client'
 import { WorkspaceButton, WorkspaceOverview } from './WorkspaceOverview'
@@ -17,7 +17,7 @@ import { useQuickNotesStore } from '../stores/useQuickNotesStore'
 import { useToastStore } from '../stores/useToastStore'
 import { MissionPanel } from './MissionPanel'
 import { ParticleCanvas } from './ParticleCanvas'
-import { EmptyWindow } from './EmptyWindow'
+import { AsciiBolt, EmptyWindow } from './EmptyWindow'
 import { useAnimationSettings } from '../hooks/useAnimationSettings'
 import { PanelActionsMenu, type PanelActionMenuItem } from './PanelActionsMenu'
 import type { Session, Agent, SessionResumeHealth, SessionDiagnostics, SplitNode } from '../types'
@@ -361,6 +361,37 @@ function FocusModeOverlay({
   )
 }
 
+export function EmptyPanelPlaceholder({
+  onDragOver,
+  onDrop
+}: {
+  onDragOver?: DragEventHandler<HTMLDivElement>
+  onDrop?: DragEventHandler<HTMLDivElement>
+}) {
+  const { emptyAnimation } = useAnimationSettings()
+  return (
+    <div
+      className="terminal-placeholder terminal-placeholder--empty"
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+    >
+      {emptyAnimation === 'particles' ? (
+        <>
+          <ParticleCanvas />
+          <div className="empty-mark empty-mark--panel" aria-hidden="true" />
+        </>
+      ) : emptyAnimation === 'ascii' ? (
+        <AsciiBolt className="ascii-bolt--panel" />
+      ) : (
+        <div className="empty-mark empty-mark--panel" aria-hidden="true" />
+      )}
+      <div className="terminal-placeholder-text">
+        Click or drag a session from the sidebar to open it here
+      </div>
+    </div>
+  )
+}
+
 function SplitNodeView({ node }: { node: SplitNode }) {
   const { splitRoot, focusedPanelId, setFocusedPanel, closePanel, setSplitRatio, setPanelSession, splitRight, splitDown, expandPanel, balanceLayout, maximizedPanelId, toggleMaximizePanel, spotlightMode, toggleSpotlightMode } = useUIStore()
   const { sessions, setActiveSession, deleteSession, createQuickTerminal, addLocalSession } = useSessionStore()
@@ -609,16 +640,7 @@ function SplitNodeView({ node }: { node: SplitNode }) {
           {isQuickNotes && node.sessionId ? (
             <QuickNotesPanel panelSessionId={node.sessionId} />
           ) : isEmpty ? (
-            <div
-              className="terminal-placeholder"
-              onDragOver={handleDragOver}
-              onDrop={handleDrop}
-            >
-              <TerminalIcon className="terminal-placeholder-icon" />
-              <div className="terminal-placeholder-text">
-                Click or drag a session from the sidebar to open it here
-              </div>
-            </div>
+            <EmptyPanelPlaceholder onDragOver={handleDragOver} onDrop={handleDrop} />
           ) : session?.status === 'archived' ? (
             <div className="terminal-placeholder">
               <TerminalIcon className="terminal-placeholder-icon" />
