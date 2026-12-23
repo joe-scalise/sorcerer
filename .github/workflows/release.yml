@@ -302,9 +302,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      # Manual runs only produce downloadable workflow artifacts. Tags stage a
-      # draft for installer smoke testing and an explicit human publish action.
-      - name: Stage curated draft release
+      # Manual runs only produce downloadable workflow artifacts. Tags create/edit
+      # as draft, upload all validated assets, then publish as Latest atomically.
+      - name: Publish curated release
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         shell: bash
         env:
@@ -325,3 +325,4 @@ jobs:
             gh release edit "$RELEASE_TAG" --draft --title "Sorcerer $RELEASE_TAG" --notes-file "$RELEASE_NOTES"
           fi
           gh release upload "$RELEASE_TAG" artifacts/* --clobber
+          gh release edit "$RELEASE_TAG" --draft=false --latest

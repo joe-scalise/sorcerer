@@ -49,8 +49,8 @@ Do not omit any of the three section headers, even for small releases.
 4. Set the same version in `package.json` and `package-lock.json`; run `npm run release:check`, `npm test`, `node --test scripts/release-checks.cjs`, and `npm run verify`.
 5. Open the release preparation PR. Run the **Release** workflow manually on its branch for a packaging rehearsal. Manual runs upload downloadable workflow artifacts and do not create or publish a release.
 6. Verify all four installers, Windows blockmap, both updater manifests, native/app smoke checks, and `SHA256SUMS.txt`. Perform interactive install/upgrade checks on the supported platforms, including terminal input, popouts, restart, and clean shutdown. Confirm signing status and document unsigned builds honestly.
-7. Merge the reviewed release commit, then create and push its matching tag. The tag workflow stages a **draft** GitHub release with the curated body; it refuses to modify an already published release.
-8. Review the draft's version, source commit, notes, complete asset set, and checksum file before explicitly publishing it as the desktop Latest release. If the intended release date changed during review, update the note before tagging.
+7. Merge the reviewed release commit, then create and push its matching tag. The tag workflow validates all assets, uploads them to a temporary draft release, and automatically publishes the GitHub release as the desktop **Latest** release; it refuses to modify an already published release.
+8. If the intended release date changes during review, update the note before tagging. After publishing, spot-check the release page's version, notes, complete asset set, and checksum file.
 
 ## Release candidate assets
 
@@ -72,7 +72,7 @@ Existing v1.8.0 installations require one manual download and installation of th
 
 macOS continues to use manual DMG downloads. Managed macOS updates require a separately validated signing/notarization and ZIP update path; this release pipeline does not publish a macOS updater manifest or ZIP.
 
-electron-builder is configured for the stable `latest` channel on `joe-scalise/sorcerer`. Packaging always uses `--publish never`; the workflow validates metadata before staging a draft. Drafts and packaging rehearsals must not be offered to installed clients. Publish the reviewed desktop release as Latest only after installer and update QA, keeping its matching manifests and blockmap attached. Never replace assets on an already published version.
+electron-builder is configured for the stable `latest` channel on `joe-scalise/sorcerer`. Packaging always uses `--publish never`; the tag workflow validates metadata and assets, uploads the complete set in draft state, and then publishes the GitHub release as **Latest** atomically (while manual `workflow_dispatch` rehearsals remain artifact-only and already-published releases are never modified). Never replace assets on an already published version.
 
 Before shipping the updater's first version, test Windows and Linux against a newer candidate version in a controlled update feed: check availability, download, restart/install, preservation of sessions/settings, offline failure, and retry. For later releases, repeat an upgrade from the previously published updater-enabled version. GitHub downloads and hash verification do not replace operating-system code signing; record the signing status independently.
 

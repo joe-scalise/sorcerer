@@ -78,7 +78,7 @@
       "owner": "joe-scalise",
       "repo": "sorcerer",
       "channel": "latest",
-      "releaseType": "draft"
+      "releaseType": "release"
     }
   },
   "keywords": [
