@@ -340,6 +340,7 @@ export function InboxPanelContent({
   const state = useInboxStore()
   const projects = useProjectStore((store) => store.projects)
   const captureRef = useRef<HTMLTextAreaElement>(null)
+  const handledFocusRequestRef = useRef(0)
   const [detailsOpen, setDetailsOpen] = useState(Boolean(state.draft.body))
   const filter =
     state.projectFilter === '__unassigned' || projects.some((project) => project.id === state.projectFilter)
@@ -379,7 +380,9 @@ export function InboxPanelContent({
   }, [state.enabled, refreshActive])
 
   useEffect(() => {
-    if (state.focusRequest && !hidden) captureRef.current?.focus()
+    if (state.focusRequest <= handledFocusRequestRef.current || hidden) return
+    handledFocusRequestRef.current = state.focusRequest
+    captureRef.current?.focus()
   }, [state.focusRequest, hidden])
 
   const capture = async (event: FormEvent) => {

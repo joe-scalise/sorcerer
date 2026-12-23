@@ -278,4 +278,111 @@ describe('RightCompanionPanel and NotepadPanel', () => {
     await act(async () => notepadToggle.click())
     expect(host.querySelector('#personal-notepad-content')).toBeTruthy()
   })
+
+  it('keeps focus in the body editor while typing sequentially in Live and Source modes after openTool("notepad")', async () => {
+    noteRecords = [
+      makeNote({ id: 'n1', title: 'Focus test', content: 'Start', updated_at: 2000 })
+    ]
+    await act(async () => useRightPanelStore.getState().openTool('notepad'))
+    expect(useRightPanelStore.getState().notepadFocusRequest).toBeGreaterThan(0)
+    await renderPanel()
+
+    const titleInput = host.querySelector<HTMLInputElement>('input[aria-label="Note title"]')!
+    expect(titleInput).toBeTruthy()
+    // Initial focus request lands on the title input once.
+    expect(document.activeElement).toBe(titleInput)
+
+    // Live mode: activate block, type multiple characters sequentially.
+    const liveBlock = host.querySelector<HTMLElement>('.notepad-md-block--preview')!
+    await act(async () => liveBlock.click())
+    const liveTextarea = host.querySelector<HTMLTextAreaElement>('textarea.notepad-md-textarea')!
+    expect(document.activeElement).toBe(liveTextarea)
+
+    for (const ch of ' hello!') {
+      setInputValue(liveTextarea, liveTextarea.value + ch)
+      expect(document.activeElement).toBe(liveTextarea)
+      expect(document.activeElement).not.toBe(titleInput)
+    }
+    expect(liveTextarea.value).toBe('Start hello!')
+    expect(useNotepadStore.getState().notes[0].content).toBe('Start hello!')
+
+    // Switch to Source mode: should NOT jump focus back to the title input.
+    await clickLabel('Source')
+    expect(document.activeElement).not.toBe(titleInput)
+    const sourceTextarea = host.querySelector<HTMLTextAreaElement>('textarea.notepad-md-source')!
+    act(() => sourceTextarea.focus())
+    expect(document.activeElement).toBe(sourceTextarea)
+
+    for (const ch of ' world?') {
+      setInputValue(sourceTextarea, sourceTextarea.value + ch)
+      expect(document.activeElement).toBe(sourceTextarea)
+      expect(document.activeElement).not.toBe(titleInput)
+    }
+    expect(sourceTextarea.value).toBe('Start hello! world?')
+    expect(useNotepadStore.getState().notes[0].content).toBe('Start hello! world?')
+
+    // Switching back to Live mode and toggling the notes list must not steal focus back to title.
+    await clickLabel('Live')
+    expect(document.activeElement).not.toBe(titleInput)
+    await clickLabel('Toggle notes list (1)')
+    await clickLabel('Toggle notes list (1)')
+    expect(document.activeElement).not.toBe(host.querySelector<HTMLInputElement>('input[aria-label="Note title"]'))
+  })
+
+  it('keeps focus in the Note title input while typing after picking a note from the list', async () => {
+    noteRecords = [
+      makeNote({ id: 'n1', title: 'First note', content: 'Body one', updated_at: 2000 }),
+      makeNote({ id: 'n2', title: 'Second note', content: 'Body two', updated_at: 1000 })
+    ]
+    await act(async () => useRightPanelStore.getState().openTool('notepad'))
+    await renderPanel()
+
+    // Open list and pick the second note (sets focusEditorNoteId='n2').
+    await clickLabel('Toggle notes list (2)')
+    await act(async () => {
+      host.querySelectorAll<HTMLButtonElement>('button.notepad-note-item-select')[1].click()
+    })
+
+    // Picking a note focuses its body editor once, and does NOT get stolen by the consumed notepadFocusRequest.
+    const editorTextarea = host.querySelector<HTMLTextAreaElement>('textarea.notepad-md-textarea')!
+    expect(document.activeElement).toBe(editorTextarea)
+
+    // Move focus to the Note title input and type multiple characters.
+    const titleInput = host.querySelector<HTMLInputElement>('input[aria-label="Note title"]')!
+    act(() => titleInput.focus())
+    expect(document.activeElement).toBe(titleInput)
+
+    for (const ch of ' updated') {
+      setInputValue(titleInput, titleInput.value + ch)
+      expect(document.activeElement).toBe(titleInput)
+    }
+    expect(titleInput.value).toBe('Second note updated')
+    expect(useNotepadStore.getState().notes.find((n) => n.id === 'n2')?.title).toBe('Second note updated')
+  })
+
+  it('does not steal focus to title when picking a note after openTool("notepad") ran with list open', async () => {
+    noteRecords = [
+      makeNote({ id: 'n1', title: 'Alpha', content: 'Body A', updated_at: 2000 }),
+      makeNote({ id: 'n2', title: 'Beta', content: 'Body B', updated_at: 1000 })
+    ]
+    useNotepadStore.setState({ listOpen: true })
+    await act(async () => useRightPanelStore.getState().openTool('notepad'))
+    await renderPanel()
+
+    // Pick Beta from the open list -> focus should land in Beta's editor, NOT title.
+    await act(async () => {
+      host.querySelectorAll<HTMLButtonElement>('button.notepad-note-item-select')[1].click()
+    })
+    const titleInput = host.querySelector<HTMLInputElement>('input[aria-label="Note title"]')!
+    const editorTextarea = host.querySelector<HTMLTextAreaElement>('textarea.notepad-md-textarea')!
+    expect(document.activeElement).toBe(editorTextarea)
+    expect(document.activeElement).not.toBe(titleInput)
+
+    // Typing sequentially stays in editor.
+    for (const ch of ' xyz') {
+      setInputValue(editorTextarea, editorTextarea.value + ch)
+      expect(document.activeElement).toBe(editorTextarea)
+    }
+    expect(editorTextarea.value).toBe('Body B xyz')
+  })
 })

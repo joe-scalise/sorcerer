@@ -132,6 +132,7 @@ export function NotepadPanel({ onCollapse, switcher }: NotepadPanelProps) {
   const notepadFocusRequest = useRightPanelStore((s) => s.notepadFocusRequest)
 
   const titleInputRef = useRef<HTMLInputElement>(null)
+  const handledFocusRequestRef = useRef(0)
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [focusEditorNoteId, setFocusEditorNoteId] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -142,6 +143,7 @@ export function NotepadPanel({ onCollapse, switcher }: NotepadPanelProps) {
     [notes, selectedNoteId]
   )
 
+  const hasSelectedNote = selectedNote !== null
   const showList = listOpen || !selectedNote
 
   const filteredNotes = useMemo(() => {
@@ -174,13 +176,17 @@ export function NotepadPanel({ onCollapse, switcher }: NotepadPanelProps) {
     }
   }, [])
 
-  // Focus title input when opened via keyboard shortcut (Ctrl+Shift+O).
+  // Focus title input once per openTool('notepad') / Ctrl+Shift+O request.
   useEffect(() => {
-    if (!notepadFocusRequest) return
-    if (selectedNote && !listOpen) {
-      titleInputRef.current?.focus()
+    if (notepadFocusRequest <= handledFocusRequestRef.current) return
+    if (listOpen || (loaded && !hasSelectedNote)) {
+      handledFocusRequestRef.current = notepadFocusRequest
+      return
     }
-  }, [notepadFocusRequest, selectedNote, listOpen])
+    if (!hasSelectedNote) return
+    handledFocusRequestRef.current = notepadFocusRequest
+    titleInputRef.current?.focus()
+  }, [notepadFocusRequest, selectedNoteId, hasSelectedNote, listOpen, loaded])
 
   // Clear inline delete confirmation when switching or deleting notes.
   useEffect(() => {
@@ -193,6 +199,7 @@ export function NotepadPanel({ onCollapse, switcher }: NotepadPanelProps) {
     const created = await createNote()
     if (created) {
       setConfirmDeleteId(null)
+      setFocusEditorNoteId(null)
       requestAnimationFrame(() => titleInputRef.current?.focus())
     }
   }
@@ -252,7 +259,10 @@ export function NotepadPanel({ onCollapse, switcher }: NotepadPanelProps) {
             title={showList ? 'Hide notes list' : 'Browse notes'}
             aria-expanded={showList}
             disabled={!selectedNote && showList}
-            onClick={() => setListOpen(!listOpen)}
+            onClick={() => {
+              if (!listOpen) setFocusEditorNoteId(null)
+              setListOpen(!listOpen)
+            }}
           >
             <ListLinesIcon />
             <span>{notes.length}</span>
