@@ -691,7 +691,7 @@ body {
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  margin: 1px 0;
+  margin: 0;
   border-radius: var(--radius-sm);
   cursor: pointer;
   transition: all 0.15s var(--ease-out);
@@ -740,13 +740,15 @@ body {
   color: var(--text-primary);
 }
 
-.tree-item--active {
+.tree-item--active,
+.tree-item--active:hover {
   background: var(--accent-glow-strong);
   border-radius: var(--radius-sm);
 }
 
 /* Non-focused split session — subtle secondary highlight */
-.tree-item--split {
+.tree-item--split,
+.tree-item--split:hover {
   background: var(--bg-hover);
   border-radius: var(--radius-sm);
 }
@@ -760,6 +762,10 @@ body {
   width: 2px;
   background: var(--border-medium);
   border-radius: 2px;
+}
+
+.tree-item--split:hover::before {
+  background: var(--text-tertiary);
 }
 
 .tree-item--active::before {
@@ -1139,11 +1145,11 @@ body {
 }
 
 .tree-item--drop-above::after {
-  top: -1px;
+  top: -2px;
 }
 
 .tree-item--drop-below::after {
-  bottom: -1px;
+  bottom: -2px;
 }
 
 .tree-item--group.tree-item--drop-inside,
@@ -1180,30 +1186,39 @@ body {
   display: none;
 }
 
+/* Children indent */
+.tree-children {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-left: 0;
+}
+
+.tree-children-wrapper--open > .tree-children {
+  padding-top: 4px;
+}
+
 .tree-group > .tree-children-wrapper {
   margin-top: 0;
 }
 
 .tree-group > .tree-children-wrapper > .tree-children {
+  gap: 2px;
   padding-top: 0;
   padding-bottom: 0;
 }
 
 .tree-group > .tree-children-wrapper--open > .tree-children {
+  padding-top: 2px;
   padding-bottom: 12px;
 }
 
-.tree-group > .tree-children-wrapper > .tree-children > :first-child {
-  margin-top: 1px;
+.agent-tree-section .tree > .tree-project + .tree-project {
+  margin-top: 4px;
 }
 
-.tree-group > .tree-children-wrapper > .tree-children > :last-child {
-  margin-bottom: 1px;
-}
-
-/* Children indent */
-.tree-children {
-  padding-left: 0;
+.agent-tree-section .tree-group > .tree-children-wrapper > .tree-children {
+  gap: 4px;
 }
 
 .tree-children > .tree-item,
@@ -1794,7 +1809,8 @@ body {
   background: var(--bg-hover);
 }
 
-.collapsed-session-btn--active {
+.collapsed-session-btn--active,
+.collapsed-session-btn--active:hover {
   background: var(--accent-glow-strong);
 }
 
