@@ -6,6 +6,14 @@ import os from 'os'
 import fs from 'fs'
 import { projectPathKey } from './project-path'
 import { validateInboxInput, type InboxItem, type InboxCreateInput, type InboxUpdateInput } from '../../shared/inbox'
+import {
+  computeNotepadContentHash,
+  validateNotepadInput,
+  type NotepadCreateInput,
+  type NotepadNote,
+  type NotepadSyncStatus,
+  type NotepadUpdateInput
+} from '../../shared/notepad'
 
 export interface MobileDeviceRecord {
   id: string
@@ -182,6 +190,28 @@ export class DatabaseService {
       BEFORE DELETE ON projects BEGIN
         UPDATE inbox_items SET project_id = NULL WHERE project_id = OLD.id;
       END;
+    `)
+
+    // Standalone human-owned notes with tombstone/revision fields for future cloud sync.
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS notepad_notes (
+        id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT '',
+        content TEXT NOT NULL DEFAULT '',
+        pinned INTEGER NOT NULL DEFAULT 0 CHECK (pinned IN (0, 1)),
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL,
+        deleted_at INTEGER,
+        revision INTEGER NOT NULL DEFAULT 1,
+        content_hash TEXT NOT NULL DEFAULT '',
+        sync_status TEXT NOT NULL DEFAULT 'local' CHECK (sync_status IN ('local', 'pending', 'synced', 'conflict')),
+        remote_id TEXT,
+        last_synced_at INTEGER
+      );
+    `)
+    this.db.run(`
+      CREATE INDEX IF NOT EXISTS idx_notepad_notes_active
+      ON notepad_notes(deleted_at, pinned, updated_at);
     `)
 
     // Add sort_order column to projects (idempotent migration)
@@ -1142,6 +1172,194 @@ export class DatabaseService {
     try { this.save() } catch (error) {
       this.db.run('INSERT INTO inbox_items (id, title, body, project_id, pinned, status, created_at, updated_at, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
         [item.id, item.title, item.body, item.project_id, Number(item.pinned), item.status, item.created_at, item.updated_at, item.sort_order ?? null])
+      throw error
+    }
+  }
+
+  // Standalone notepad operations (soft deletes preserve tombstones for future sync providers).
+  private mapNotepadNote(row: Record<string, unknown>): NotepadNote {
+    return {
+      id: String(row.id),
+      title: String(row.title ?? ''),
+      content: String(row.content ?? ''),
+      pinned: row.pinned === 1,
+      created_at: Number(row.created_at),
+      updated_at: Number(row.updated_at),
+      deleted_at: row.deleted_at == null ? null : Number(row.deleted_at),
+      revision: Number(row.revision ?? 1),
+      content_hash: String(row.content_hash ?? ''),
+      sync_status: (row.sync_status as NotepadSyncStatus) || 'local',
+      remote_id: row.remote_id == null ? null : String(row.remote_id),
+      last_synced_at: row.last_synced_at == null ? null : Number(row.last_synced_at)
+    }
+  }
+
+  private getNotepadNoteRow(id: string): NotepadNote | undefined {
+    if (!this.db) throw new Error('Database not initialized')
+    const statement = this.db.prepare('SELECT * FROM notepad_notes WHERE id = ?')
+    try {
+      statement.bind([id])
+      return statement.step() ? this.mapNotepadNote(statement.getAsObject()) : undefined
+    } finally {
+      statement.free()
+    }
+  }
+
+  listNotepadNotes(): NotepadNote[] {
+    if (!this.db) throw new Error('Database not initialized')
+    const statement = this.db.prepare(
+      'SELECT * FROM notepad_notes WHERE deleted_at IS NULL ORDER BY pinned DESC, updated_at DESC, created_at DESC, id ASC'
+    )
+    const notes: NotepadNote[] = []
+    try {
+      while (statement.step()) {
+        notes.push(this.mapNotepadNote(statement.getAsObject()))
+      }
+    } finally {
+      statement.free()
+    }
+    return notes
+  }
+
+  listNotepadSyncRecords(): NotepadNote[] {
+    if (!this.db) throw new Error('Database not initialized')
+    const statement = this.db.prepare(
+      'SELECT * FROM notepad_notes ORDER BY updated_at ASC, created_at ASC, id ASC'
+    )
+    const notes: NotepadNote[] = []
+    try {
+      while (statement.step()) {
+        notes.push(this.mapNotepadNote(statement.getAsObject()))
+      }
+    } finally {
+      statement.free()
+    }
+    return notes
+  }
+
+  createNotepadNote(input: NotepadCreateInput = {}): NotepadNote {
+    if (!this.db) throw new Error('Database not initialized')
+    const fields = validateNotepadInput(input, false)
+    const now = Date.now()
+    const title = fields.title ?? ''
+    const content = fields.content ?? ''
+    const pinned = fields.pinned ?? false
+    const note: NotepadNote = {
+      id: uuidv4(),
+      title,
+      content,
+      pinned,
+      created_at: now,
+      updated_at: now,
+      deleted_at: null,
+      revision: 1,
+      content_hash: computeNotepadContentHash(title, content),
+      sync_status: 'local',
+      remote_id: null,
+      last_synced_at: null
+    }
+    this.db.run(
+      `INSERT INTO notepad_notes
+       (id, title, content, pinned, created_at, updated_at, deleted_at, revision, content_hash, sync_status, remote_id, last_synced_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, NULL, NULL)`,
+      [
+        note.id,
+        note.title,
+        note.content,
+        Number(note.pinned),
+        note.created_at,
+        note.updated_at,
+        note.revision,
+        note.content_hash,
+        note.sync_status
+      ]
+    )
+    try { this.save() } catch (error) {
+      this.db.run('DELETE FROM notepad_notes WHERE id = ?', [note.id])
+      throw error
+    }
+    return note
+  }
+
+  updateNotepadNote(id: string, input: NotepadUpdateInput): NotepadNote {
+    if (!this.db) throw new Error('Database not initialized')
+    if (typeof id !== 'string' || !id) throw new Error('Invalid notepad note.')
+    const fields = validateNotepadInput(input, true)
+    const previous = this.getNotepadNoteRow(id)
+    if (!previous || previous.deleted_at !== null) {
+      throw new Error('This note is no longer available. Refresh the notepad.')
+    }
+    const title = fields.title ?? previous.title
+    const content = fields.content ?? previous.content
+    const pinned = fields.pinned ?? previous.pinned
+    const note: NotepadNote = {
+      ...previous,
+      title,
+      content,
+      pinned,
+      updated_at: Date.now(),
+      revision: previous.revision + 1,
+      content_hash: computeNotepadContentHash(title, content),
+      sync_status: previous.sync_status === 'synced' ? 'pending' : previous.sync_status
+    }
+    const write = (value: NotepadNote) => this.db!.run(
+      `UPDATE notepad_notes
+       SET title = ?, content = ?, pinned = ?, updated_at = ?, deleted_at = ?, revision = ?, content_hash = ?, sync_status = ?
+       WHERE id = ?`,
+      [
+        value.title,
+        value.content,
+        Number(value.pinned),
+        value.updated_at,
+        value.deleted_at,
+        value.revision,
+        value.content_hash,
+        value.sync_status,
+        id
+      ]
+    )
+    write(note)
+    try { this.save() } catch (error) {
+      write(previous)
+      throw error
+    }
+    return note
+  }
+
+  deleteNotepadNote(id: string): void {
+    if (!this.db) throw new Error('Database not initialized')
+    if (typeof id !== 'string' || !id) throw new Error('Invalid notepad note.')
+    const previous = this.getNotepadNoteRow(id)
+    if (!previous || previous.deleted_at !== null) {
+      throw new Error('This note is no longer available. Refresh the notepad.')
+    }
+    const now = Date.now()
+    const next: NotepadNote = {
+      ...previous,
+      deleted_at: now,
+      updated_at: now,
+      revision: previous.revision + 1,
+      sync_status: previous.sync_status === 'synced' ? 'pending' : previous.sync_status
+    }
+    const write = (value: NotepadNote) => this.db!.run(
+      `UPDATE notepad_notes
+       SET title = ?, content = ?, pinned = ?, updated_at = ?, deleted_at = ?, revision = ?, content_hash = ?, sync_status = ?
+       WHERE id = ?`,
+      [
+        value.title,
+        value.content,
+        Number(value.pinned),
+        value.updated_at,
+        value.deleted_at,
+        value.revision,
+        value.content_hash,
+        value.sync_status,
+        id
+      ]
+    )
+    write(next)
+    try { this.save() } catch (error) {
+      write(previous)
       throw error
     }
   }

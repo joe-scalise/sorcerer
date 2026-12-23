@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import { useInboxStore, type InboxDraft } from '../stores/useInboxStore'
 import { useProjectStore } from '../stores/useProjectStore'
 import { INBOX_BODY_LIMIT, INBOX_TITLE_LIMIT, type InboxItem, type InboxStatus } from '../../../shared/inbox'
@@ -324,16 +324,22 @@ function CaptureItem({ item, visible }: { item: InboxItem; visible: InboxItem[] 
   )
 }
 
-export function InboxPanel() {
+export interface InboxPanelContentProps {
+  onCollapse: () => void
+  switcher?: ReactNode
+  hidden?: boolean
+  refreshActive?: boolean
+}
+
+export function InboxPanelContent({
+  onCollapse,
+  switcher,
+  hidden = false,
+  refreshActive = true
+}: InboxPanelContentProps) {
   const state = useInboxStore()
   const projects = useProjectStore((store) => store.projects)
   const captureRef = useRef<HTMLTextAreaElement>(null)
-  const toggleRef = useRef<HTMLButtonElement>(null)
-  const resizing = useRef(false)
-  const [liveWidth, setLiveWidth] = useState(state.width)
-  const [viewportWidth, setViewportWidth] = useState(window.innerWidth)
-  const maxWidth = Math.max(280, Math.min(800, viewportWidth - (viewportWidth <= 900 ? 52 : 520)))
-  const width = Math.min(liveWidth, maxWidth)
   const [detailsOpen, setDetailsOpen] = useState(Boolean(state.draft.body))
   const filter =
     state.projectFilter === '__unassigned' || projects.some((project) => project.id === state.projectFilter)
@@ -357,10 +363,7 @@ export function InboxPanel() {
   const openCount = state.items.filter((item) => item.status === 'open').length
 
   useEffect(() => {
-    if (state.enabled) void state.loadItems()
-  }, [state.enabled, state.loadItems])
-  useEffect(() => {
-    if (!state.enabled || state.collapsed) return
+    if (!state.enabled || !refreshActive) return
     const refresh = () => {
       if (!document.hidden) void useInboxStore.getState().loadItems()
     }
@@ -373,7 +376,253 @@ export function InboxPanel() {
       document.removeEventListener('visibilitychange', refresh)
       clearInterval(interval)
     }
-  }, [state.enabled, state.collapsed])
+  }, [state.enabled, refreshActive])
+
+  useEffect(() => {
+    if (state.focusRequest && !hidden) captureRef.current?.focus()
+  }, [state.focusRequest, hidden])
+
+  const capture = async (event: FormEvent) => {
+    event.preventDefault()
+    if (await state.capture()) {
+      setDetailsOpen(false)
+      captureRef.current?.focus()
+    }
+  }
+
+  return (
+    <div id="personal-inbox-content" className="inbox-content" hidden={hidden}>
+      <header className="inbox-header">
+        <div>
+          {switcher ?? (
+            <>
+              <InboxIcon />
+              <h2>Inbox</h2>
+              <span className="inbox-count" aria-label={`${openCount} open captures`}>
+                {openCount}
+              </span>
+            </>
+          )}
+        </div>
+        <div className="inbox-header-actions">
+          <button
+            className="inbox-icon-button"
+            type="button"
+            aria-label="Export visible list as CSV"
+            title="Export visible list as CSV"
+            disabled={!state.loaded || visible.length === 0}
+            onClick={() => {
+              try {
+                downloadInboxCsv(visible, projects, state.view)
+              } catch {
+                useToastStore.getState().addToast('Could not export the inbox. Please try again.', 'error')
+              }
+            }}
+          >
+            <DownloadIcon />
+          </button>
+          <button
+            className="inbox-icon-button"
+            type="button"
+            onClick={() => state.setCaptureOpen(!state.captureOpen)}
+            aria-label={state.captureOpen ? 'Collapse capture' : 'Expand capture'}
+            title={state.captureOpen ? 'Collapse capture' : 'Expand capture'}
+            aria-expanded={state.captureOpen}
+            aria-controls="inbox-capture-form"
+          >
+            {state.captureOpen ? (
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M5 12h14" />
+              </svg>
+            ) : (
+              <PlusIcon />
+            )}
+          </button>
+          <button
+            className="inbox-icon-button"
+            onClick={onCollapse}
+            aria-label="Collapse inbox"
+            title="Collapse inbox"
+            aria-expanded="true"
+            aria-controls="personal-inbox-content"
+          >
+            <ChevronIcon />
+          </button>
+        </div>
+      </header>
+      <form
+        id="inbox-capture-form"
+        className="inbox-composer"
+        hidden={!state.captureOpen}
+        onSubmit={(event) => {
+          void capture(event)
+        }}
+        onKeyDown={submitOnShortcut}
+      >
+        <textarea
+          ref={captureRef}
+          aria-label="Capture a thought"
+          placeholder="What's on your mind?"
+          rows={2}
+          value={state.draft.title}
+          onChange={(event) => state.setDraft({ title: event.target.value })}
+          maxLength={INBOX_TITLE_LIMIT}
+          required
+        />
+        {detailsOpen && (
+          <textarea
+            className="inbox-composer-details"
+            aria-label="Capture details"
+            placeholder="A little context, a question, a link…"
+            rows={3}
+            value={state.draft.body}
+            onChange={(event) => state.setDraft({ body: event.target.value })}
+            maxLength={INBOX_BODY_LIMIT}
+          />
+        )}
+        <div className="inbox-composer-options">
+          <ProjectPicker
+            label="Capture project"
+            value={state.draft.project_id}
+            onChange={(project_id) => state.setDraft({ project_id })}
+          />
+          <button
+            type="button"
+            className="inbox-text-button"
+            onClick={() => setDetailsOpen(!detailsOpen)}
+            aria-expanded={detailsOpen}
+          >
+            {detailsOpen ? 'Hide details' : state.draft.body ? 'Show details' : '+ Details'}
+          </button>
+        </div>
+        {state.createError && (
+          <p className="inbox-error" role="alert">
+            {state.createError}
+          </p>
+        )}
+        <div className="inbox-composer-footer">
+          <span>Ctrl + Enter to save</span>
+          <button
+            className="inbox-primary-button"
+            type="submit"
+            disabled={state.creating || !state.draft.title.trim()}
+          >
+            <PlusIcon />
+            {state.creating ? 'Saving…' : 'Capture'}
+          </button>
+        </div>
+      </form>
+      <div className="inbox-navigation">
+        <label className="inbox-project-filter">
+          <span>Project</span>
+          <select
+            aria-label="Filter inbox by project"
+            value={filter}
+            onChange={(event) => state.setProjectFilter(event.target.value)}
+          >
+            <option value="">All projects</option>
+            <option value="__unassigned">No project</option>
+            {projects.map((project) => (
+              <option key={project.id} value={project.id}>
+                {project.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="inbox-views" role="group" aria-label="Inbox view">
+          {views.map(({ id, label }) => (
+            <button
+              key={id}
+              className={state.view === id ? 'is-selected' : ''}
+              aria-pressed={state.view === id}
+              onClick={() => state.setView(id)}
+            >
+              {label}
+              <span>{counts[id]}</span>
+            </button>
+          ))}
+        </div>
+      </div>
+      {state.editDraft && !visible.some((item) => item.id === state.editDraft!.id) && (
+        <div className="inbox-retained-edit">
+          <p>You have an unfinished edit.</p>
+          <InboxEditor
+            draft={state.editDraft}
+            setDraft={state.setEditDraft}
+            onSubmit={() => {
+              void state.saveEdit()
+            }}
+            onCancel={state.cancelEditing}
+            saving={state.pendingIds.includes(state.editDraft.id)}
+            error={state.itemErrors[state.editDraft.id]}
+          />
+        </div>
+      )}
+      {state.loadError && (
+        <div className="inbox-load-error" role="alert">
+          <p>{state.loadError}</p>
+          <button
+            className="inbox-text-button"
+            onClick={() => {
+              void state.loadItems()
+            }}
+            disabled={state.loading}
+          >
+            Try again
+          </button>
+        </div>
+      )}
+      <div className="inbox-list" aria-busy={state.loading && !state.loaded}>
+        {!state.loaded && state.loading ? (
+          <p className="inbox-loading" role="status">
+            Loading your inbox…
+          </p>
+        ) : visible.length ? (
+          visible.map((item) => <CaptureItem key={item.id} item={item} visible={visible} />)
+        ) : (
+          !state.loadError && (
+            <div className="inbox-empty">
+              <InboxIcon />
+              <h3>
+                {state.view === 'open'
+                  ? filter
+                    ? 'No open items for this project.'
+                    : 'No open items.'
+                  : state.view === 'done'
+                    ? 'Nothing marked done yet.'
+                    : 'Nothing archived yet.'}
+              </h3>
+              {!filter && state.view === 'open' && (
+                <p>Keep ideas, to-dos, and loose ends here. Capture a thought above.</p>
+              )}
+            </div>
+          )
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function InboxPanel() {
+  const state = useInboxStore()
+  const toggleRef = useRef<HTMLButtonElement>(null)
+  const resizing = useRef(false)
+  const [liveWidth, setLiveWidth] = useState(state.width)
+  const [viewportWidth, setViewportWidth] = useState(window.innerWidth)
+  const maxWidth = Math.max(280, Math.min(800, viewportWidth - (viewportWidth <= 900 ? 52 : 520)))
+  const width = Math.min(liveWidth, maxWidth)
+  const openCount = state.items.filter((item) => item.status === 'open').length
+
+  useEffect(() => {
+    if (state.enabled) void state.loadItems()
+  }, [state.enabled, state.loadItems])
   useEffect(() => {
     if (!resizing.current) setLiveWidth(state.width)
   }, [state.width])
@@ -403,22 +652,12 @@ export function InboxPanel() {
       }
     }
   }, [maxWidth, state.setWidth, state.enabled, state.collapsed])
-  useEffect(() => {
-    if (state.focusRequest && !state.collapsed) captureRef.current?.focus()
-  }, [state.focusRequest, state.collapsed])
 
   const collapse = () => {
     state.setCollapsed(true)
     requestAnimationFrame(() => {
       if (useInboxStore.getState().collapsed) toggleRef.current?.focus()
     })
-  }
-  const capture = async (event: FormEvent) => {
-    event.preventDefault()
-    if (await state.capture()) {
-      setDetailsOpen(false)
-      captureRef.current?.focus()
-    }
   }
 
   if (!state.enabled) return null
@@ -489,218 +728,11 @@ export function InboxPanel() {
           {openCount > 0 && <span className="inbox-rail-count">{openCount > 99 ? '99+' : openCount}</span>}
         </button>
       </div>
-      <div id="personal-inbox-content" className="inbox-content" hidden={state.collapsed}>
-        <header className="inbox-header">
-          <div>
-            <InboxIcon />
-            <h2>Inbox</h2>
-            <span className="inbox-count" aria-label={`${openCount} open captures`}>
-              {openCount}
-            </span>
-          </div>
-          <div className="inbox-header-actions">
-            <button
-              className="inbox-icon-button"
-              type="button"
-              aria-label="Export visible list as CSV"
-              title="Export visible list as CSV"
-              disabled={!state.loaded || visible.length === 0}
-              onClick={() => {
-                try {
-                  downloadInboxCsv(visible, projects, state.view)
-                } catch {
-                  useToastStore.getState().addToast('Could not export the inbox. Please try again.', 'error')
-                }
-              }}
-            >
-              <DownloadIcon />
-            </button>
-            <button
-              className="inbox-icon-button"
-              type="button"
-              onClick={() => state.setCaptureOpen(!state.captureOpen)}
-              aria-label={state.captureOpen ? 'Collapse capture' : 'Expand capture'}
-              title={state.captureOpen ? 'Collapse capture' : 'Expand capture'}
-              aria-expanded={state.captureOpen}
-              aria-controls="inbox-capture-form"
-            >
-              {state.captureOpen ? (
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M5 12h14" />
-                </svg>
-              ) : (
-                <PlusIcon />
-              )}
-            </button>
-            <button
-              className="inbox-icon-button"
-              onClick={collapse}
-              aria-label="Collapse inbox"
-              title="Collapse inbox"
-              aria-expanded="true"
-              aria-controls="personal-inbox-content"
-            >
-              <ChevronIcon />
-            </button>
-          </div>
-        </header>
-        <form
-          id="inbox-capture-form"
-          className="inbox-composer"
-          hidden={!state.captureOpen}
-          onSubmit={(event) => {
-            void capture(event)
-          }}
-          onKeyDown={submitOnShortcut}
-        >
-          <textarea
-            ref={captureRef}
-            aria-label="Capture a thought"
-            placeholder="What's on your mind?"
-            rows={2}
-            value={state.draft.title}
-            onChange={(event) => state.setDraft({ title: event.target.value })}
-            maxLength={INBOX_TITLE_LIMIT}
-            required
-          />
-          {detailsOpen && (
-            <textarea
-              className="inbox-composer-details"
-              aria-label="Capture details"
-              placeholder="A little context, a question, a link…"
-              rows={3}
-              value={state.draft.body}
-              onChange={(event) => state.setDraft({ body: event.target.value })}
-              maxLength={INBOX_BODY_LIMIT}
-            />
-          )}
-          <div className="inbox-composer-options">
-            <ProjectPicker
-              label="Capture project"
-              value={state.draft.project_id}
-              onChange={(project_id) => state.setDraft({ project_id })}
-            />
-            <button
-              type="button"
-              className="inbox-text-button"
-              onClick={() => setDetailsOpen(!detailsOpen)}
-              aria-expanded={detailsOpen}
-            >
-              {detailsOpen ? 'Hide details' : state.draft.body ? 'Show details' : '+ Details'}
-            </button>
-          </div>
-          {state.createError && (
-            <p className="inbox-error" role="alert">
-              {state.createError}
-            </p>
-          )}
-          <div className="inbox-composer-footer">
-            <span>Ctrl + Enter to save</span>
-            <button
-              className="inbox-primary-button"
-              type="submit"
-              disabled={state.creating || !state.draft.title.trim()}
-            >
-              <PlusIcon />
-              {state.creating ? 'Saving…' : 'Capture'}
-            </button>
-          </div>
-        </form>
-        <div className="inbox-navigation">
-          <label className="inbox-project-filter">
-            <span>Project</span>
-            <select
-              aria-label="Filter inbox by project"
-              value={filter}
-              onChange={(event) => state.setProjectFilter(event.target.value)}
-            >
-              <option value="">All projects</option>
-              <option value="__unassigned">No project</option>
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <div className="inbox-views" role="group" aria-label="Inbox view">
-            {views.map(({ id, label }) => (
-              <button
-                key={id}
-                className={state.view === id ? 'is-selected' : ''}
-                aria-pressed={state.view === id}
-                onClick={() => state.setView(id)}
-              >
-                {label}
-                <span>{counts[id]}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-        {state.editDraft && !visible.some((item) => item.id === state.editDraft!.id) && (
-          <div className="inbox-retained-edit">
-            <p>You have an unfinished edit.</p>
-            <InboxEditor
-              draft={state.editDraft}
-              setDraft={state.setEditDraft}
-              onSubmit={() => {
-                void state.saveEdit()
-              }}
-              onCancel={state.cancelEditing}
-              saving={state.pendingIds.includes(state.editDraft.id)}
-              error={state.itemErrors[state.editDraft.id]}
-            />
-          </div>
-        )}
-        {state.loadError && (
-          <div className="inbox-load-error" role="alert">
-            <p>{state.loadError}</p>
-            <button
-              className="inbox-text-button"
-              onClick={() => {
-                void state.loadItems()
-              }}
-              disabled={state.loading}
-            >
-              Try again
-            </button>
-          </div>
-        )}
-        <div className="inbox-list" aria-busy={state.loading && !state.loaded}>
-          {!state.loaded && state.loading ? (
-            <p className="inbox-loading" role="status">
-              Loading your inbox…
-            </p>
-          ) : visible.length ? (
-            visible.map((item) => <CaptureItem key={item.id} item={item} visible={visible} />)
-          ) : (
-            !state.loadError && (
-              <div className="inbox-empty">
-                <InboxIcon />
-                <h3>
-                  {state.view === 'open'
-                    ? filter
-                      ? 'No open items for this project.'
-                      : 'No open items.'
-                    : state.view === 'done'
-                      ? 'Nothing marked done yet.'
-                      : 'Nothing archived yet.'}
-                </h3>
-                {!filter && state.view === 'open' && (
-                  <p>Keep ideas, to-dos, and loose ends here. Capture a thought above.</p>
-                )}
-              </div>
-            )
-          )}
-        </div>
-      </div>
+      <InboxPanelContent
+        onCollapse={collapse}
+        hidden={state.collapsed}
+        refreshActive={!state.collapsed}
+      />
     </aside>
   )
 }

@@ -6,6 +6,7 @@ import { getApi, isElectron } from '../../api/client'
 import { useUIStore } from '../../stores/useUIStore'
 import { useToastStore } from '../../stores/useToastStore'
 import { useInboxStore } from '../../stores/useInboxStore'
+import { useRightPanelStore } from '../../stores/useRightPanelStore'
 import {
   TerminalIcon, GitBranchIcon, SettingsIcon, ExternalLinkIcon, UserIcon, WifiIcon, CopyIcon, RefreshIcon, EyeIcon, EyeOffIcon, PaletteIcon, SmartphoneIcon, BotIcon, KeyboardIcon, TrashIcon
 } from '../icons'
@@ -49,6 +50,7 @@ const SHORTCUTS = [
   { keys: 'Ctrl + Alt + ↑ / ↓', action: 'Navigate sessions' },
   { keys: 'Ctrl + Shift + N', action: 'Toggle quick notes' },
   { keys: 'Ctrl + Shift + I', action: 'Open inbox and capture a thought' },
+  { keys: 'Ctrl + Shift + O', action: 'Open notepad' },
   { keys: 'Ctrl + I', action: 'Dictation input overlay' },
   { keys: 'F2', action: 'Rename selected item' },
   { keys: 'Ctrl + Shift + B', action: 'Toggle briefing panel' }
@@ -992,7 +994,9 @@ function DesktopUpdates() {
 
 function GeneralTab() {
   const inboxEnabled = useInboxStore((state) => state.enabled)
-  const setInboxEnabled = useInboxStore((state) => state.setEnabled)
+  const notepadEnabled = useRightPanelStore((state) => state.notepadEnabled)
+  const setInboxEnabled = useRightPanelStore((state) => state.setInboxEnabled)
+  const setNotepadEnabled = useRightPanelStore((state) => state.setNotepadEnabled)
   const resetSidebarLayout = useUIStore(s => s.resetSidebarLayout)
 
   return (
@@ -1012,8 +1016,11 @@ function GeneralTab() {
       {isElectron && <StandaloneAgentsSetting />}
 
       <SectionTitle>Interface</SectionTitle>
-      <SettingRow label="Show inbox" description="Show the inbox panel on the right side of the workspace">
+      <SettingRow label="Show inbox" description="Include Inbox in the right companion panel">
         <Toggle checked={inboxEnabled} onChange={setInboxEnabled} label="Show inbox" />
+      </SettingRow>
+      <SettingRow label="Show notepad" description="Include Notepad (standalone Markdown notes) in the right companion panel">
+        <Toggle checked={notepadEnabled} onChange={setNotepadEnabled} label="Show notepad" />
       </SettingRow>
 
       <SectionTitle>Data</SectionTitle>

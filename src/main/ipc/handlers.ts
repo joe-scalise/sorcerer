@@ -1,7 +1,9 @@
 import { getFeatureFlags, requireStandaloneAgents } from '../services/features'
 import { listInboxItems, createInboxItem, updateInboxItem, reorderInboxItem, deleteInboxItem } from './inbox-handlers'
+import { listNotepadNotes, createNotepadNote, updateNotepadNote, deleteNotepadNote } from './notepad-handlers'
 import type { WorkspaceCommand } from '../../shared/session'
 import type { InboxCreateInput, InboxUpdateInput } from '../../shared/inbox'
+import type { NotepadCreateInput, NotepadUpdateInput } from '../../shared/notepad'
 import { ipcMain, dialog, shell, app, BrowserWindow } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
 import os from 'os'
@@ -728,6 +730,13 @@ export function registerIPC(
   ipcMain.handle('inbox:update', (_event, id: string, input: InboxUpdateInput) => updateInboxItem(services, id, input))
   ipcMain.handle('inbox:reorder', (_event, id: string, targetId: string) => reorderInboxItem(services, id, targetId))
   ipcMain.handle('inbox:delete', (_event, id: string) => deleteInboxItem(services, id))
+
+  // ── Notepad ─────────────────────────────────────────────────
+
+  ipcMain.handle('notepad:list', () => listNotepadNotes(services))
+  ipcMain.handle('notepad:create', (_event, input?: NotepadCreateInput) => createNotepadNote(services, input))
+  ipcMain.handle('notepad:update', (_event, id: string, input: NotepadUpdateInput) => updateNotepadNote(services, id, input))
+  ipcMain.handle('notepad:delete', (_event, id: string) => deleteNotepadNote(services, id))
 
   // ── Quick Notes ─────────────────────────────────────────────
 

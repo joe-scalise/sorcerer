@@ -1,6 +1,7 @@
 import type { Session, WorkspaceCommand } from '../../../shared/session'
 import type { SorcererAPI } from '../../../preload/index'
 import type { InboxCreateInput, InboxUpdateInput, InboxItem } from '../../../shared/inbox'
+import type { NotepadCreateInput, NotepadNote, NotepadUpdateInput } from '../../../shared/notepad'
 
 /**
  * Multiplexed WebSocket for streaming channels (terminal I/O, file-watcher events).
@@ -297,6 +298,13 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
       update: (id: string, input: InboxUpdateInput) => rpc('inbox:update', id, input) as Promise<InboxItem>,
       reorder: (id: string, targetId: string) => rpc('inbox:reorder', id, targetId) as Promise<InboxItem[]>,
       delete: (id: string) => rpc('inbox:delete', id) as Promise<void>
+    },
+
+    notepad: {
+      list: () => rpc('notepad:list') as Promise<NotepadNote[]>,
+      create: (input?: NotepadCreateInput) => rpc('notepad:create', input) as Promise<NotepadNote>,
+      update: (id: string, input: NotepadUpdateInput) => rpc('notepad:update', id, input) as Promise<NotepadNote>,
+      delete: (id: string) => rpc('notepad:delete', id) as Promise<void>
     },
 
     quickNotes: {

@@ -118,8 +118,8 @@ export function useKeyboardShortcuts() {
         useInboxStore.getState().openCapture()
         return
       }
-      // Inbox controls own their keys; Escape here must never close a terminal.
-      if ((e.target as HTMLElement | null)?.closest?.('[data-inbox]')) return
+      // Companion panel controls own their keys; Escape here must never close a terminal.
+      if ((e.target as HTMLElement | null)?.closest?.('[data-inbox], [data-right-panel]')) return
 
       // Ctrl+Alt+↑ / Ctrl+Alt+↓ — navigate sessions/agents.
       // Alt+↑/↓ belongs to terminal applications, including Codex questions.

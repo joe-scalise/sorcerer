@@ -1,7 +1,7 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { getApi } from './api/client'
 import { Sidebar } from './components/Sidebar'
-import { InboxPanel } from './components/InboxPanel'
+import { RightCompanionPanel } from './components/RightCompanionPanel'
 import { MainContent } from './components/MainContent'
 import { ContextMenu } from './components/ContextMenu'
 import { ToastContainer } from './components/Toast'
@@ -28,6 +28,7 @@ import { useTeamStore } from './stores/useTeamStore'
 import { useQuickNotesStore } from './stores/useQuickNotesStore'
 import { useToastStore } from './stores/useToastStore'
 import { useUIStore } from './stores/useUIStore'
+import { useRightPanelStore } from './stores/useRightPanelStore'
 
 export function App() {
   useKeyboardShortcuts()
@@ -244,6 +245,18 @@ export function App() {
     }
     window.addEventListener('keydown', briefingKeyHandler)
 
+    // Notepad keyboard shortcut: Ctrl+Shift+O
+    const notepadKeyHandler = (e: KeyboardEvent) => {
+      if (e.isComposing || e.defaultPrevented || useUIStore.getState().activeDialog || useUIStore.getState().contextMenu || document.querySelector('[role="dialog"][aria-modal="true"]')) return
+      if (e.ctrlKey && e.shiftKey && !e.altKey && !e.metaKey && e.key.toLowerCase() === 'o') {
+        const rightPanel = useRightPanelStore.getState()
+        if (!rightPanel.notepadEnabled) return
+        e.preventDefault()
+        rightPanel.openTool('notepad')
+      }
+    }
+    window.addEventListener('keydown', notepadKeyHandler)
+
     // Auto-open briefing on startup if enabled
     getApi().settings.get('briefingAutoStartup').then((v: string | undefined) => {
       if (v === 'true') {
@@ -299,6 +312,7 @@ export function App() {
       unsubAgentRestarted()
       unsubAgentRunComplete()
       window.removeEventListener('keydown', briefingKeyHandler)
+      window.removeEventListener('keydown', notepadKeyHandler)
       window.removeEventListener('mousemove', activityHandler)
       window.removeEventListener('keydown', activityHandler)
       window.removeEventListener('sorcerer:briefing-settings-updated', handleBriefingSettingsUpdated)
@@ -321,7 +335,7 @@ export function App() {
           </div>
         </main>
       )}
-      <InboxPanel />
+      <RightCompanionPanel />
       <ContextMenu />
       <ToastContainer />
       {activeDialog === 'new-session' && <NewSessionDialog />}

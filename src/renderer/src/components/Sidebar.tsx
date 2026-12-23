@@ -8,6 +8,7 @@ import { getStatusLabel } from './StatusDot'
 import { PanelLeftCloseIcon, BotIcon, SessionWindowIcon, ShellPromptIcon } from './icons'
 import { useUIStore, getAllSessionIds, AGENT_PANE_MIN, SIDEBAR_DEFAULT, SIDEBAR_MIN, clampSidebarWidth } from '../stores/useUIStore'
 import { useInboxStore } from '../stores/useInboxStore'
+import { useRightPanelStore } from '../stores/useRightPanelStore'
 import { useProjectStore } from '../stores/useProjectStore'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
@@ -22,9 +23,11 @@ export function sidebarWidthLimit(viewport: number, dockedInbox: number) {
 
 function useSidebarWidthLimit() {
   const inboxEnabled = useInboxStore(s => s.enabled)
+  const notepadEnabled = useRightPanelStore(s => s.notepadEnabled)
+  const rightPanelEnabled = inboxEnabled || notepadEnabled
   const [limit, setLimit] = useState(() => sidebarWidthLimit(window.innerWidth, 0))
   useLayoutEffect(() => {
-    const inbox = inboxEnabled ? document.querySelector<HTMLElement>('.inbox-panel') : null
+    const inbox = rightPanelEnabled ? document.querySelector<HTMLElement>('.inbox-panel') : null
     const update = () => {
       const docked = inbox && getComputedStyle(inbox).position !== 'absolute'
       setLimit(sidebarWidthLimit(window.innerWidth, docked ? inbox.offsetWidth : 0))
@@ -37,7 +40,7 @@ function useSidebarWidthLimit() {
       observer?.disconnect()
       window.removeEventListener('resize', update)
     }
-  }, [inboxEnabled])
+  }, [rightPanelEnabled])
   return limit
 }
 

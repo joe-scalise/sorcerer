@@ -1,7 +1,9 @@
 import { FeatureDisabledError, getFeatureFlags, requireStandaloneAgents } from '../services/features'
 import { listInboxItems, createInboxItem, updateInboxItem, reorderInboxItem, deleteInboxItem } from '../ipc/inbox-handlers'
+import { listNotepadNotes, createNotepadNote, updateNotepadNote, deleteNotepadNote } from '../ipc/notepad-handlers'
 import type { WorkspaceCommand } from '../../shared/session'
 import type { InboxCreateInput, InboxUpdateInput } from '../../shared/inbox'
+import type { NotepadCreateInput, NotepadUpdateInput } from '../../shared/notepad'
 import http from 'http'
 import crypto from 'crypto'
 import fs from 'fs'
@@ -477,6 +479,12 @@ export class ApiServer {
       'inbox:update': (id: string, input: InboxUpdateInput) => updateInboxItem(s, id, input),
       'inbox:reorder': (id: string, targetId: string) => reorderInboxItem(s, id, targetId),
       'inbox:delete': (id: string) => deleteInboxItem(s, id),
+
+      // Notepad
+      'notepad:list': () => listNotepadNotes(s),
+      'notepad:create': (input?: NotepadCreateInput) => createNotepadNote(s, input),
+      'notepad:update': (id: string, input: NotepadUpdateInput) => updateNotepadNote(s, id, input),
+      'notepad:delete': (id: string) => deleteNotepadNote(s, id),
 
       // Quick Notes
       'quick-notes:load': (parentId: string, parentType: string) => loadQuickNote(s, parentId, parentType),

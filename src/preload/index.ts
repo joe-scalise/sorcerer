@@ -3,6 +3,7 @@ import type { Session, WorkspaceCommand } from '../shared/session'
 import { contextBridge, ipcRenderer } from 'electron'
 import type { UpdateAPI, UpdateState } from '../shared/update'
 import type { InboxCreateInput, InboxUpdateInput, InboxItem } from '../shared/inbox'
+import type { NotepadCreateInput, NotepadNote, NotepadUpdateInput } from '../shared/notepad'
 
 export interface RemoteStatus {
   running: boolean
@@ -223,6 +224,13 @@ const api = {
     update: (id: string, input: InboxUpdateInput) => ipcRenderer.invoke('inbox:update', id, input) as Promise<InboxItem>,
     reorder: (id: string, targetId: string) => ipcRenderer.invoke('inbox:reorder', id, targetId) as Promise<InboxItem[]>,
     delete: (id: string) => ipcRenderer.invoke('inbox:delete', id) as Promise<void>
+  },
+
+  notepad: {
+    list: () => ipcRenderer.invoke('notepad:list') as Promise<NotepadNote[]>,
+    create: (input?: NotepadCreateInput) => ipcRenderer.invoke('notepad:create', input) as Promise<NotepadNote>,
+    update: (id: string, input: NotepadUpdateInput) => ipcRenderer.invoke('notepad:update', id, input) as Promise<NotepadNote>,
+    delete: (id: string) => ipcRenderer.invoke('notepad:delete', id) as Promise<void>
   },
 
   quickNotes: {

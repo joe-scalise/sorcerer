@@ -1,0 +1,686 @@
+/* Standalone Notepad — quiet Markdown companion inside the right-hand panel. */
+.notepad-content {
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  border-left: 1px solid var(--border-subtle);
+}
+
+.notepad-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 14px 10px 16px;
+}
+
+.notepad-header-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.notepad-header-left > svg {
+  width: var(--sidebar-icon-size);
+  height: var(--sidebar-icon-size);
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.notepad-header h2 {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.notepad-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 14px 10px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.notepad-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-root);
+}
+
+.notepad-mode-toggle button {
+  padding: 3px 9px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.notepad-mode-toggle button:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.notepad-mode-toggle button.is-selected {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.notepad-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.notepad-toolbar-actions .inbox-icon-button.is-active svg {
+  fill: none;
+}
+
+.notepad-list-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.notepad-list-trigger svg {
+  width: 14px;
+  height: 14px;
+}
+
+.notepad-list-trigger:hover:not(:disabled),
+.notepad-list-trigger.is-active {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* Note list drawer */
+.notepad-list-drawer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.notepad-search-row {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.notepad-search-input {
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--border-medium);
+  border-radius: var(--radius-sm);
+  background: var(--bg-root);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.notepad-search-input:focus {
+  border-color: var(--accent-border-heavy);
+  outline: none;
+}
+
+.notepad-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px 10px 12px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-medium) transparent;
+}
+
+.notepad-note-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 10px 8px;
+  margin-top: 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+}
+
+.notepad-note-item:hover {
+  background: var(--bg-hover);
+}
+
+.notepad-note-item.is-selected {
+  background: var(--bg-root);
+  border-color: var(--border-medium);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.notepad-note-item-select {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+}
+
+.notepad-note-item-title-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.notepad-note-item-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notepad-note-item-title.is-untitled {
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.notepad-note-item-time {
+  flex-shrink: 0;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.notepad-note-item-preview {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notepad-note-item-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  margin-top: 2px;
+}
+
+.notepad-note-item-actions .inbox-icon-button {
+  width: 24px;
+  height: 24px;
+}
+
+.notepad-note-item-actions .inbox-icon-button svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* Active note editor */
+.notepad-editor-pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.notepad-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 12px 12px 8px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.notepad-title-input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+
+.notepad-title-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.notepad-title-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.notepad-inline-confirm {
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-root);
+}
+
+.notepad-inline-confirm .inbox-delete-confirm {
+  margin-top: 0;
+}
+
+.notepad-editor-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 16px 20px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-medium) transparent;
+}
+
+/* Footer status bar */
+.notepad-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 14px 7px 16px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-root);
+  font-size: 10.5px;
+  color: var(--text-secondary);
+}
+
+.notepad-footer-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.notepad-footer-status--error {
+  color: var(--danger-text-soft);
+}
+
+.notepad-footer-retry {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 10.5px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  flex-shrink: 0;
+}
+
+.notepad-footer-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.notepad-local-badge {
+  padding: 1px 6px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-sidebar);
+  color: var(--text-secondary);
+  font-size: 10px;
+  line-height: 1.5;
+  cursor: help;
+}
+
+/* Empty & error states */
+.notepad-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 28px 12px;
+  gap: 10px;
+}
+
+.notepad-empty > svg {
+  width: 24px;
+  height: 24px;
+  color: var(--text-secondary);
+}
+
+.notepad-empty h3 {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.notepad-empty p {
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--text-secondary);
+  max-width: 28ch;
+}
+
+/* =========================================================
+   Obsidian-style Inline Live Markdown Editor
+   ========================================================= */
+.notepad-md-editor {
+  flex: 1;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  color: var(--text-primary);
+}
+
+.notepad-md-editor--disabled {
+  opacity: 0.65;
+}
+
+.notepad-md-source {
+  flex: 1;
+  width: 100%;
+  min-height: 240px;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono) !important;
+  font-size: 12.5px !important;
+  line-height: 1.65;
+  resize: none;
+  outline: none;
+}
+
+.inbox-panel .notepad-md-source:focus-visible,
+.notepad-md-source:focus-visible {
+  outline: none;
+}
+
+.notepad-md-live {
+  flex: 1;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.notepad-md-placeholder {
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.65;
+  cursor: text;
+  padding: 2px 0;
+}
+
+.notepad-md-spacer {
+  height: 0.85em;
+  flex-shrink: 0;
+}
+
+.notepad-md-trailing-canvas {
+  flex: 1;
+  min-height: 80px;
+  cursor: text;
+}
+
+.notepad-md-block {
+  position: relative;
+  border-radius: 3px;
+  transition: background-color 120ms ease;
+}
+
+.notepad-md-block--preview {
+  cursor: text;
+}
+
+.notepad-md-block--preview:hover {
+  background: var(--surface-glass-ghost);
+}
+
+.notepad-md-block--active {
+  background: var(--accent-line-soft);
+  box-shadow: inset 2px 0 0 var(--accent-border-strong);
+  padding-left: 8px;
+  margin-left: -8px;
+}
+
+.notepad-md-block--empty {
+  min-height: 1.65em;
+}
+
+.notepad-md-textarea {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-mono) !important;
+  font-size: 12.5px !important;
+  line-height: 1.6;
+  resize: none;
+  overflow: hidden;
+  outline: none;
+}
+
+.inbox-panel .notepad-md-textarea:focus-visible,
+.notepad-md-textarea:focus-visible {
+  outline: none;
+}
+
+.notepad-md-block--heading .notepad-md-textarea {
+  font-weight: 600;
+}
+
+/* Rendered Markdown preview typography */
+.notepad-md-preview {
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+  padding: 2px 0;
+}
+
+.notepad-md-preview > :first-child {
+  margin-top: 0;
+}
+
+.notepad-md-preview > :last-child {
+  margin-bottom: 0;
+}
+
+.notepad-md-preview h1,
+.notepad-md-preview h2,
+.notepad-md-preview h3,
+.notepad-md-preview h4,
+.notepad-md-preview h5,
+.notepad-md-preview h6 {
+  color: var(--text-primary);
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  margin: 0.45em 0 0.25em;
+}
+
+.notepad-md-preview h1 {
+  font-size: 1.4em;
+  padding-bottom: 0.2em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.notepad-md-preview h2 {
+  font-size: 1.22em;
+  padding-bottom: 0.15em;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.notepad-md-preview h3 { font-size: 1.1em; }
+.notepad-md-preview h4 { font-size: 1em; }
+.notepad-md-preview h5 { font-size: 0.92em; color: var(--text-secondary); }
+.notepad-md-preview h6 { font-size: 0.86em; color: var(--text-secondary); }
+
+.notepad-md-preview p {
+  margin: 0.2em 0;
+}
+
+.notepad-md-preview strong {
+  font-weight: 650;
+}
+
+.notepad-md-preview em {
+  font-style: italic;
+}
+
+.notepad-md-preview del {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+}
+
+.notepad-md-preview a {
+  color: var(--accent);
+  text-decoration: none;
+  border-bottom: 1px solid var(--accent-border-medium);
+  cursor: pointer;
+}
+
+.notepad-md-preview a:hover {
+  border-bottom-color: var(--accent);
+}
+
+.notepad-md-preview ul,
+.notepad-md-preview ol {
+  margin: 0.2em 0;
+  padding-left: 1.4em;
+}
+
+.notepad-md-preview li {
+  margin: 0.15em 0;
+}
+
+.notepad-md-preview li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -1.35em;
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+}
+
+.notepad-md-preview input[type="checkbox"] {
+  appearance: auto;
+  width: 14px;
+  height: 14px;
+  margin: 0.26em 0 0;
+  flex-shrink: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.notepad-md-preview li:has(> input[type="checkbox"]:checked) {
+  color: var(--text-secondary);
+  text-decoration: line-through;
+  text-decoration-color: var(--text-tertiary);
+}
+
+.notepad-md-preview code {
+  font-family: var(--font-mono);
+  font-size: 0.88em;
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.notepad-md-preview pre {
+  margin: 0.35em 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-root);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-medium) transparent;
+}
+
+.notepad-md-preview pre code {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 11.8px;
+  line-height: 1.55;
+  white-space: pre;
+}
+
+.notepad-md-preview blockquote {
+  margin: 0.3em 0;
+  padding: 3px 0 3px 12px;
+  border-left: 3px solid var(--accent-border-strong);
+  color: var(--text-secondary);
+}
+
+.notepad-md-preview blockquote p {
+  margin: 0.15em 0;
+}
+
+.notepad-md-preview hr {
+  margin: 0.65em 0;
+  border: 0;
+  border-top: 1px solid var(--border-medium);
+}
+
+.notepad-md-block--table .notepad-md-preview {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-medium) transparent;
+}
+
+.notepad-md-preview table {
+  display: table;
+  width: 100%;
+  margin: 0.4em 0;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.notepad-md-preview th,
+.notepad-md-preview td {
+  padding: 6px 9px;
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+  vertical-align: top;
+}
+
+.notepad-md-preview th {
+  background: var(--bg-hover);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.notepad-md-preview tr:nth-child(even) td {
+  background: var(--surface-glass-ghost);
+}
