@@ -1,5 +1,6 @@
 import { getFeatureFlags, requireStandaloneAgents } from './services/features'
 import type { FeatureFlags } from '../shared/features'
+import { sameLocalPath } from '../shared/worktree-branch'
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import path from 'path'
 import fs from 'fs'
@@ -14,6 +15,7 @@ import { FileWatcherService } from './services/file-watcher-service'
 import { PopoutService } from './services/popout-service'
 import { findProviderRunner } from './services/provider-runners'
 import { persistSessionExit } from './services/session-exit'
+import { isStrictChildPath } from './services/path-safety'
 import { registerIPC, getGlobalApiServer } from './ipc/handlers'
 import { UpdateService } from './services/update-service'
 import { flushUpdateDrafts } from './services/update-restart'
@@ -543,10 +545,10 @@ async function createWindow(): Promise<void> {
 
             for (const wt of worktrees) {
               if (isShuttingDown) return
-              if (!wt.startsWith(root) || dbService.isDetachedWorktree(wt)) continue
+              if (!isStrictChildPath(wt, root) || dbService.isDetachedWorktree(wt)) continue
 
               const hasSession = allSessions.some(
-                (s: any) => s.worktree_path === wt && s.status !== 'deleted'
+                (s: any) => sameLocalPath(s.worktree_path, wt) && s.status !== 'deleted'
               )
 
               if (!hasSession) {

@@ -16,6 +16,7 @@ import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
 import { persistTerminalLaunch } from '../services/terminal-launch'
 import { isExternalWebUrl } from '../window-security'
+import { resolveDirectChildDir } from '../services/path-safety'
 import { UpdateService, isTrustedUpdateSender } from '../services/update-service'
 import {
   HandlerServices,
@@ -312,18 +313,18 @@ export function registerIPC(
 
   ipcMain.handle('workspace:delete-orphan', (_event, dirName: string) => {
     const root = worktreeService.getWorkspacesRoot()
-    const dirPath = path.join(root, dirName)
-    // Safety: only delete if it's actually inside the workspaces root
-    if (!dirPath.startsWith(root) || !fs.existsSync(dirPath)) return
+    const dirPath = resolveDirectChildDir(root, dirName)
+    // Safety: only delete a direct, non-symlink child inside the workspaces root
+    if (!dirPath || !fs.existsSync(dirPath) || fs.lstatSync(dirPath).isSymbolicLink()) return
     fs.rmSync(dirPath, { recursive: true, force: true })
   })
 
   ipcMain.handle('workspace:delete-orphan-agent', (_event, dirName: string) => {
     requireStandaloneAgents(dbService)
     const agentsRoot = path.join(os.homedir(), '.sorcerer', 'agents')
-    const dirPath = path.join(agentsRoot, dirName)
-    // Safety: only delete if it's actually inside the agents root
-    if (!dirPath.startsWith(agentsRoot) || !fs.existsSync(dirPath)) return
+    const dirPath = resolveDirectChildDir(agentsRoot, dirName)
+    // Safety: only delete a direct, non-symlink child inside the agents root
+    if (!dirPath || !fs.existsSync(dirPath) || fs.lstatSync(dirPath).isSymbolicLink()) return
     fs.rmSync(dirPath, { recursive: true, force: true })
   })
 
