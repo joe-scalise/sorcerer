@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { sameLocalPath } from '../../../../shared/worktree-branch'
 import { Dialog, DialogActions, DialogButton } from '../Dialog'
 import { useUIStore } from '../../stores/useUIStore'
 import { useProjectStore } from '../../stores/useProjectStore'
@@ -53,7 +54,7 @@ export function ArchiveDialog() {
           Archive <strong>{targetName}</strong>?
         </p>
         <p className="dialog-confirm-subtext">
-          Sorcerer will stop the process. {targetSession?.worktree_path === projectPath
+          Sorcerer will stop the process. {sameLocalPath(targetSession?.worktree_path, projectPath)
             ? 'Project files and Git are untouched.'
             : 'Sorcerer will try to commit worktree changes and push the branch.'} You can restore the session later.
         </p>

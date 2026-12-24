@@ -1,3 +1,5 @@
+import { sameLocalPath } from './worktree-branch'
+
 // Flat session snapshot returned by the database and desktop IPC.
 export interface Session {
   id: string
@@ -42,6 +44,8 @@ export type WorkspaceCommand = {
 
 export function sameWorkspaceTarget(a: WorkspaceCommand['target'], b: WorkspaceCommand['target']) {
   return a.id === b.id && a.status === b.status && a.name === b.name && a.type === b.type &&
-    a.project_id === b.project_id && a.worktree_path === b.worktree_path && a.branch === b.branch &&
+    a.project_id === b.project_id &&
+    (a.worktree_path === b.worktree_path || sameLocalPath(a.worktree_path, b.worktree_path)) &&
+    a.branch === b.branch &&
     a.started_at === b.started_at && a.last_exited_at === b.last_exited_at
 }

@@ -21,6 +21,7 @@ import { AsciiBolt, EmptyWindow } from './EmptyWindow'
 import { useAnimationSettings } from '../hooks/useAnimationSettings'
 import { PanelActionsMenu, type PanelActionMenuItem } from './PanelActionsMenu'
 import type { Session, Agent, SessionResumeHealth, SessionDiagnostics, SplitNode } from '../types'
+import { sameLocalPath } from '../../../shared/worktree-branch'
 
 function IdleSessionPanel({ session }: { session: Session }) {
   const resumeSession = useSessionStore((s) => s.resumeSession)
@@ -291,6 +292,10 @@ function PanelHeaderInfo({ session, agent }: { session?: Session; agent?: Agent 
   if (!session) return <span className="split-panel-name">Empty</span>
 
   const project = projects.find((p) => p.id === session.project_id)
+  const isMainRepo = sameLocalPath(session.worktree_path, project?.path)
+  const mainRepoTitle = isMainRepo && session.branch
+    ? `Main repository checkout on ${session.branch} — not a separate worktree`
+    : undefined
 
   return (
     <span className="split-panel-name">
@@ -302,10 +307,17 @@ function PanelHeaderInfo({ session, agent }: { session?: Session; agent?: Agent 
       )}
       {session.name}
       {session.branch && session.type !== 'quick-terminal' && (
-        <span className="split-panel-branch">
-          <GitBranchIcon />
-          {session.branch}
-        </span>
+        <>
+          {isMainRepo && (
+            <span className="tree-meta-badge split-panel-direct-badge" title={mainRepoTitle}>
+              direct
+            </span>
+          )}
+          <span className="split-panel-branch" title={mainRepoTitle}>
+            <GitBranchIcon />
+            {session.branch}
+          </span>
+        </>
       )}
     </span>
   )

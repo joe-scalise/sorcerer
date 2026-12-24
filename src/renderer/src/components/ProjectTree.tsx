@@ -13,6 +13,7 @@ import { Tooltip } from './Tooltip'
 import type { Project, ProjectGroup, ProviderSubAgent, Session, SessionResumeHealth, TeamMember, TaskData } from '../types'
 import { assignPanelToPopoutTarget } from '../utils/popoutSelection'
 import { getOrderedTopLevelKeys } from '../utils/projectOrdering'
+import { sameLocalPath } from '../../../shared/worktree-branch'
 
 const PROVIDER_SUBAGENT_ACTIVE_MS = 90_000
 const PROVIDER_SUBAGENT_EXPIRE_MS = 2 * 60_000
@@ -337,7 +338,7 @@ const SessionItem = memo(function SessionItem({ visible, ...props }: SessionItem
     gitTarget.current = target
     setDivergence(null)
     setChangeSummary(null)
-    if (session.worktree_path !== projectPath) {
+    if (!sameLocalPath(session.worktree_path, projectPath)) {
       getApi().session.divergence(session.id).then(d => {
         if (gitTarget.current === target) setDivergence(d)
       }).catch(() => {})
@@ -371,7 +372,8 @@ const SessionRow = memo(function SessionRow({
   const popped = useUIStore(s => s.poppedOutSessionIds.has(session.id))
   const showProviderBadges = useUIStore(s => s.showProviderBadges)
   const { teams, tasksByTeam } = useTeamStore()
-  const isMainRepo = session.worktree_path === projectPath
+  const isMainRepo = sameLocalPath(session.worktree_path, projectPath)
+  const mainRepoTitle = isMainRepo && session.branch ? `Main repository checkout on ${session.branch}` : undefined
   const itemRef = useRef<HTMLDivElement>(null)
 
   // Quick notes panel open?
@@ -519,9 +521,9 @@ const SessionRow = memo(function SessionRow({
                   <span className="tree-meta-badge">{session.provider}</span>
                 )}
                 {isMainRepo && session.branch && (
-                  <span className="tree-meta-badge">direct</span>
+                  <span className="tree-meta-badge" title={mainRepoTitle}>direct</span>
                 )}
-                {session.branch && <span className="tree-meta-text">{session.branch}</span>}
+                {session.branch && <span className="tree-meta-text" title={mainRepoTitle}>{session.branch}</span>}
                 {getResumeStateLabel(session, resumeHealth) && !((session.provider === 'codex' || session.provider === 'antigravity') && session.resume_status === 'launching' && resumeHealth?.canResume) && (
                   <Tooltip label={getResumeStateLabel(session, resumeHealth)!}>
                     <span className="tree-resume-state">

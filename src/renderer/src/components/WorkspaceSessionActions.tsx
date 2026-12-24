@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { WorkspaceCommand } from '../../../shared/session'
+import { sameLocalPath } from '../../../shared/worktree-branch'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useToastStore } from '../stores/useToastStore'
 import type { Project, Session } from '../types'
@@ -61,7 +62,7 @@ export function WorkspaceSessionActions({ session, project, attached, close, onD
         : confirm ? removalMessage(session, project)
           : archived ? 'Restore to Idle without starting the CLI. Removing this entry keeps your CLI history and files.'
             : 'Archive keeps this session and its Quick Notes in Sorcerer. Both actions leave CLI history and files intact.'}</p>
-      {confirm && !terminal && session.worktree_path !== project.path && <code>Worktree kept at {session.worktree_path}</code>}
+      {confirm && !terminal && !sameLocalPath(session.worktree_path, project.path) && <code>Worktree kept at {session.worktree_path}</code>}
       {error && <p role="alert">{error}</p>}
     </div>
     <div className="workspace-manage-actions" data-confirm={confirm}>

@@ -9,6 +9,7 @@ import { AddProjectDialog } from '../AddProjectDialog'
 const mocks = vi.hoisted(() => ({
   ui: { activeDialog: 'new-session', dialogTargetId: 'a', dialogClosing: false, closeDialog: vi.fn() },
   checkGit: vi.fn(),
+  gitStatus: vi.fn(),
   divergence: vi.fn(),
   createSession: vi.fn(),
   landOnMain: vi.fn(),
@@ -31,7 +32,7 @@ vi.mock('../../../stores/useSessionStore', () => ({
 }))
 vi.mock('../../../api/client', () => ({
   get isElectron() { return mocks.desktop },
-  getApi: () => ({ system: { platform: 'win32', pickPath: mocks.pickPath }, project: { checkGit: mocks.checkGit }, session: { divergence: mocks.divergence } })
+  getApi: () => ({ system: { platform: 'win32', pickPath: mocks.pickPath }, project: { checkGit: mocks.checkGit, gitStatus: mocks.gitStatus }, session: { divergence: mocks.divergence } })
 }))
 vi.mock('../../../utils/revealProject', () => ({ revealProject: mocks.revealProject }))
 vi.mock('../../../stores/useToastStore', () => ({ useToastStore: { getState: () => ({ addToast: mocks.addToast }) } }))
@@ -57,6 +58,7 @@ beforeEach(() => {
   mocks.desktop = true
   mocks.ui.dialogTargetId = 'a'
   mocks.checkGit.mockResolvedValue({ hasGit: true, hasCommits: true })
+  mocks.gitStatus.mockResolvedValue({ branch: 'main' })
   HTMLElement.prototype.scrollIntoView = vi.fn()
   host = document.createElement('div')
   document.body.append(host)
@@ -82,6 +84,45 @@ describe('creation and landing workflows', () => {
     expect(host.textContent).not.toContain('Requires ANTHROPIC_API_KEY')
     await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
     expect(mocks.createSession.mock.calls[0].slice(0, 3)).toEqual(['a', 'Review auth', false])
+  })
+
+  it('shows the checked-out branch when working in the main repository and falls back when unavailable', async () => {
+    const pending = deferred<{ branch: string } | null>()
+    mocks.gitStatus.mockReturnValueOnce(pending.promise)
+    await act(async () => root.render(<NewSessionDialog />))
+    const checkbox = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!
+    await act(async () => checkbox.click())
+    expect(mocks.gitStatus).toHaveBeenCalledWith('C:\\Repos\\Real Folder\\')
+    expect(host.textContent).toContain('Will use current branch in main repository.')
+
+    await act(async () => pending.resolve({ branch: 'codex/onboarding-pilot-2026-11-14' }))
+    expect(host.textContent).toContain('Will use main repository on codex/onboarding-pilot-2026-11-14.')
+    expect(host.querySelector('.dialog-hint-mono')?.textContent).toBe('codex/onboarding-pilot-2026-11-14')
+
+    await act(async () => checkbox.click())
+    mocks.gitStatus.mockRejectedValueOnce(new Error('git failed'))
+    await act(async () => checkbox.click())
+    expect(host.textContent).toContain('Will use current branch in main repository.')
+
+    await act(async () => checkbox.click())
+    mocks.gitStatus.mockResolvedValueOnce({ branch: 'unknown' })
+    await act(async () => checkbox.click())
+    expect(host.textContent).toContain('Will use current branch in main repository.')
+  })
+
+  it('discards stale main-repo branch lookups when switching projects', async () => {
+    const first = deferred<{ branch: string } | null>()
+    const second = deferred<{ branch: string } | null>()
+    mocks.gitStatus.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+    await act(async () => root.render(<NewSessionDialog />))
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+    mocks.ui.dialogTargetId = 'b'
+    await act(async () => root.render(<NewSessionDialog />))
+    await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+    await act(async () => second.resolve({ branch: 'feature/beta' }))
+    await act(async () => first.resolve({ branch: 'codex/stale-alpha' }))
+    expect(host.textContent).toContain('Will use main repository on feature/beta.')
+    expect(host.textContent).not.toContain('codex/stale-alpha')
   })
 
   it('discards stale Git results when switching projects', async () => {

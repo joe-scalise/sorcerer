@@ -26,7 +26,8 @@ export function NewSessionDialog() {
   const [customModel, setCustomModel] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [gitError, setGitError] = useState<string | null>(null)
-  const [gitInfo, setGitInfo] = useState<{ hasGit: boolean; hasCommits: boolean } | null>(null)
+  const [gitInfo, setGitInfo] = useState<{ projectId: string; hasGit: boolean; hasCommits: boolean } | null>(null)
+  const [mainRepoBranch, setMainRepoBranch] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const created = useRef<string | null>(null)
 
@@ -69,22 +70,43 @@ export function NewSessionDialog() {
     let cancelled = false
     setGitInfo(null)
     setGitError(null)
+    setMainRepoBranch(null)
     setUseMainRepo(false)
     if (!effectiveProjectId || !open) {
       return
     }
     getApi().project.checkGit(effectiveProjectId).then((info) => {
-      if (!cancelled) setGitInfo(info)
+      if (!cancelled) setGitInfo({ projectId: effectiveProjectId, ...info })
     }).catch(() => {
       if (!cancelled) setGitError('Could not check this project’s Git status. Select the project again or reopen this dialog to retry.')
     })
     return () => { cancelled = true }
   }, [effectiveProjectId, open])
 
-  const isGitProject = gitInfo?.hasGit && gitInfo?.hasCommits
-  const isEmptyGit = gitInfo?.hasGit && !gitInfo?.hasCommits
+  const activeGitInfo = gitInfo?.projectId === effectiveProjectId ? gitInfo : null
+  const isGitProject = Boolean(activeGitInfo?.hasGit && activeGitInfo?.hasCommits)
+
+  useEffect(() => {
+    let cancelled = false
+    setMainRepoBranch(null)
+    if (!open || !isGitProject || !useMainRepo || !project?.path) {
+      return
+    }
+    getApi().project.gitStatus(project.path).then((status) => {
+      if (cancelled) return
+      const branch = status?.branch?.trim()
+      if (branch && branch !== 'unknown') {
+        setMainRepoBranch(branch)
+      }
+    }).catch(() => {
+      // Keep the generic main-repository hint if branch lookup fails.
+    })
+    return () => { cancelled = true }
+  }, [open, isGitProject, useMainRepo, effectiveProjectId, project?.path])
+
+  const isEmptyGit = Boolean(activeGitInfo?.hasGit && !activeGitInfo?.hasCommits)
   const isCustomModel = customModel || (!!selectedProvider?.supportsModelOverride && !!model && !selectedProvider.models.includes(model))
-  const canSubmit = !!project && !!gitInfo && !!name.trim() && !!selectedProvider && detectedProviders.length > 0 && !submitting
+  const canSubmit = !!project && !!activeGitInfo && !!name.trim() && !!selectedProvider && detectedProviders.length > 0 && !submitting
   const bypassHint =
     provider === 'claude'
       ? 'Claude skips permission prompts and can run tools without asking.'
@@ -106,6 +128,7 @@ export function NewSessionDialog() {
     setError(null)
     setGitError(null)
     setGitInfo(null)
+    setMainRepoBranch(null)
     closeDialog()
   }
 
@@ -143,14 +166,16 @@ export function NewSessionDialog() {
   }
 
   let hintText: React.ReactNode
-  if (!gitInfo) {
+  if (!activeGitInfo) {
     hintText = null
-  } else if (!gitInfo.hasGit) {
+  } else if (!activeGitInfo.hasGit) {
     hintText = `${selectedProvider?.name || 'Agent'} will run directly in this folder.`
   } else if (isEmptyGit) {
     hintText = 'Git repository has no commits yet — will work directly in the project folder.'
   } else if (useMainRepo) {
-    hintText = 'Will use current branch in main repository.'
+    hintText = mainRepoBranch
+      ? <>Will use main repository on <span className="dialog-hint-mono">{mainRepoBranch}</span>.</>
+      : 'Will use current branch in main repository.'
   } else {
     const branch = worktreeBranchName(project?.path || '...', name.trim() || '...')
     hintText = <>Work in an isolated checkout on <span className="dialog-hint-mono">{branch}</span>.</>
@@ -286,7 +311,7 @@ export function NewSessionDialog() {
           </label>
         )}
         {hintText && <div className="dialog-hint">{hintText}</div>}
-        {effectiveProjectId && !gitInfo && !gitError && <div className="dialog-hint" role="status">Checking project Git status...</div>}
+        {effectiveProjectId && !activeGitInfo && !gitError && <div className="dialog-hint" role="status">Checking project Git status...</div>}
         {gitError && <div className="dialog-error" role="alert">{gitError}</div>}
         {error && <div className="dialog-error" role="alert">{error}</div>}
         <DialogActions>

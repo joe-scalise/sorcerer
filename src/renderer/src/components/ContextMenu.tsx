@@ -15,6 +15,7 @@ import { useQuickNotesStore } from '../stores/useQuickNotesStore'
 import type { SessionDiagnostics, SessionResumeHealth } from '../types'
 import { canExpandPanel } from '../utils/expandPanelLayout'
 import { removeSessionLabel } from '../utils/sessionCleanup'
+import { sameLocalPath } from '../../../shared/worktree-branch'
 
 type MenuItem =
   | { label: string; icon?: ReactNode; shortcut?: string; action: () => void; danger?: boolean; eager?: boolean; disabled?: boolean }
@@ -187,7 +188,7 @@ export function ContextMenu() {
   const targetProject = targetSession
     ? projects.find((p) => p.id === targetSession.project_id)
     : undefined
-  const isMainRepo = targetProject && targetSession?.worktree_path === targetProject.path
+  const isMainRepo = sameLocalPath(targetSession?.worktree_path, targetProject?.path)
 
   const iconClass = 'context-menu-icon'
 
@@ -504,10 +505,10 @@ export function ContextMenu() {
       }},
       { type: 'separator' },
       { label: 'Rename', icon: <EditIcon className={iconClass} />, shortcut: 'F2', action: () => setRenamingId(contextMenu.targetId) },
-      { label: 'Copy Worktree Path', icon: <CopyIcon className={iconClass} />, action: () => {
+      { label: isMainRepo ? 'Copy Repository Path' : 'Copy Worktree Path', icon: <CopyIcon className={iconClass} />, action: () => {
         if (targetSession) copyToClipboard(targetSession.worktree_path)
       }},
-      { label: 'Open Worktree Path', disabled: !isElectron, icon: <FolderIcon className={iconClass} />, action: () => {
+      { label: isMainRepo ? 'Open Repository Path' : 'Open Worktree Path', disabled: !isElectron, icon: <FolderIcon className={iconClass} />, action: () => {
         if (targetSession) window.sorcerer?.window.openPath(targetSession.worktree_path)
       }},
       { type: 'separator' },
@@ -585,10 +586,10 @@ export function ContextMenu() {
           useSessionStore.getState().updateSessionInStore(contextMenu.targetId, { remote_control: enabling ? 1 : 0 })
         }
       },
-      { label: targetSession?.branch ? 'Copy Worktree Path' : 'Copy Path', icon: <CopyIcon className={iconClass} />, action: () => {
+      { label: isMainRepo ? 'Copy Repository Path' : targetSession?.branch ? 'Copy Worktree Path' : 'Copy Path', icon: <CopyIcon className={iconClass} />, action: () => {
         if (targetSession) copyToClipboard(targetSession.worktree_path)
       }},
-      { label: targetSession?.branch ? 'Open Worktree Path' : 'Open Path', disabled: !isElectron, icon: <FolderIcon className={iconClass} />, action: () => {
+      { label: isMainRepo ? 'Open Repository Path' : targetSession?.branch ? 'Open Worktree Path' : 'Open Path', disabled: !isElectron, icon: <FolderIcon className={iconClass} />, action: () => {
         if (targetSession) window.sorcerer?.window.openPath(targetSession.worktree_path)
       }},
       ...(targetSession?.branch ? [
