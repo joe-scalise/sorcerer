@@ -258,6 +258,164 @@ it.each(['main', 'popout'] as const)('preserves Codex question keys in the %s te
   }
 })
 
+it.each(['main', 'popout'] as const)(
+  'handles Shift+Enter multiline across all AI providers and standalone agents in %s terminal without leaking CR',
+  async (surface) => {
+    const providers = ['claude', 'antigravity', 'gemini', 'codex', 'opencode', 'copilot'] as const
+    for (const provider of [...providers, undefined]) {
+      mocks.write.mockClear()
+      mocks.instances.length = 0
+      const id = 'keyboard-test'
+      const isAgent = provider === undefined
+
+      if (surface === 'main') {
+        disposeTerminal(id)
+        if (isAgent) {
+          useSessionStore.setState({ sessions: [] })
+          useAgentStore.setState({ agents: [{ id, name: 'Agent', status: 'active' } as Agent] })
+        } else {
+          useAgentStore.setState({ agents: [] })
+          useSessionStore.setState({
+            sessions: [{ id, name: provider, type: 'session', provider, status: 'active' } as Session]
+          })
+        }
+        await act(async () => root.render(<TerminalView sessionId={id} />))
+      } else {
+        await act(async () => root.render(
+          <PopoutTerminal sessionId={id} sessionType={isAgent ? undefined : 'session'} onExited={() => {}} />
+        ))
+      }
+
+      const terminal = mocks.instances[0]
+      const handler = terminal.attachCustomKeyEventHandler.mock.calls[0][0]
+
+      const down = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', shiftKey: true, cancelable: true })
+      const downStop = vi.spyOn(down, 'stopPropagation')
+      expect(handler(down), `${surface}/${provider ?? 'agent'} keydown`).toBe(false)
+      expect(down.defaultPrevented).toBe(true)
+      expect(downStop).toHaveBeenCalledOnce()
+      expect(mocks.write).toHaveBeenCalledExactlyOnceWith(id, '\x1b\r')
+
+      const press = new KeyboardEvent('keypress', { key: 'Enter', code: 'Enter', shiftKey: true, cancelable: true })
+      const pressStop = vi.spyOn(press, 'stopPropagation')
+      expect(handler(press), `${surface}/${provider ?? 'agent'} keypress`).toBe(false)
+      expect(press.defaultPrevented).toBe(true)
+      expect(pressStop).toHaveBeenCalledOnce()
+      expect(mocks.write).toHaveBeenCalledOnce()
+
+      const up = new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', shiftKey: true, cancelable: true })
+      expect(handler(up), `${surface}/${provider ?? 'agent'} keyup`).toBe(true)
+      expect(up.defaultPrevented).toBe(false)
+      expect(mocks.write).toHaveBeenCalledOnce()
+
+      await act(async () => root.render(null))
+    }
+  }
+)
+
+it.each(['main', 'popout'] as const)(
+  'leaves Shift+Enter untouched for quick-terminal sessions in %s terminal',
+  async (surface) => {
+    const id = 'keyboard-test'
+    if (surface === 'main') {
+      useSessionStore.setState({
+        sessions: [{ id, name: 'Shell', type: 'quick-terminal', status: 'active' } as Session]
+      })
+      await act(async () => root.render(<TerminalView sessionId={id} />))
+    } else {
+      await act(async () => root.render(
+        <PopoutTerminal sessionId={id} sessionType="quick-terminal" onExited={() => {}} />
+      ))
+    }
+
+    const terminal = mocks.instances[0]
+    const handler = terminal.attachCustomKeyEventHandler.mock.calls[0][0]
+    for (const type of ['keydown', 'keypress', 'keyup']) {
+      const event = new KeyboardEvent(type, { key: 'Enter', code: 'Enter', shiftKey: true, cancelable: true })
+      expect(handler(event), `${surface} ${type}`).toBe(true)
+      expect(event.defaultPrevented).toBe(false)
+    }
+    expect(mocks.write).not.toHaveBeenCalled()
+  }
+)
+
+it('updates PopoutTerminal Shift+Enter eligibility when sessionType arrives without recreating the terminal', async () => {
+  await act(async () => root.render(<PopoutTerminal sessionId="keyboard-test" onExited={() => {}} />))
+  const terminal = mocks.instances[0]
+  const handler = terminal.attachCustomKeyEventHandler.mock.calls[0][0]
+
+  await act(async () => root.render(
+    <PopoutTerminal sessionId="keyboard-test" sessionType="quick-terminal" onExited={() => {}} />
+  ))
+  expect(mocks.instances).toHaveLength(1)
+  expect(terminal.dispose).not.toHaveBeenCalled()
+
+  const down = new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', shiftKey: true, cancelable: true })
+  expect(handler(down)).toBe(true)
+  expect(down.defaultPrevented).toBe(false)
+  expect(mocks.write).not.toHaveBeenCalled()
+})
+
+it('shows direct checkout badge and tooltip in popout header when session matches project path', async () => {
+  const original = window.location.href
+  window.history.replaceState(null, '', '?popout=terminal:direct-s&windowId=w')
+  mocks.getEntities.mockResolvedValueOnce({
+    projects: [{ id: 'p1', name: 'flow-budget', path: 'C:\\Users\\joe\\dev\\flow-budget' }],
+    sessions: [
+      {
+        id: 'direct-s',
+        project_id: 'p1',
+        name: 'testing',
+        branch: 'codex/onboarding-pilot',
+        worktree_path: 'c:/users/joe/dev/flow-budget/',
+        status: 'active',
+        type: 'session'
+      }
+    ],
+    agents: []
+  } as any)
+  try {
+    await act(async () => root.render(<PopoutApp />))
+    const badge = host.querySelector('.split-panel-name .tree-meta-badge')
+    const branch = host.querySelector('.split-panel-branch')
+    expect(badge?.textContent).toBe('direct')
+    expect(badge?.getAttribute('title')).toBe('Main repository checkout on codex/onboarding-pilot — not a separate worktree')
+    expect(branch?.getAttribute('title')).toBe(
+      'Main repository checkout on codex/onboarding-pilot — not a separate worktree'
+    )
+    expect(badge!.compareDocumentPosition(branch!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  } finally {
+    window.history.replaceState(null, '', original)
+  }
+})
+
+it('omits direct badge in popout header for a separate worktree', async () => {
+  const original = window.location.href
+  window.history.replaceState(null, '', '?popout=terminal:wt-s&windowId=w')
+  mocks.getEntities.mockResolvedValueOnce({
+    projects: [{ id: 'p1', name: 'flow-budget', path: 'C:\\Users\\joe\\dev\\flow-budget' }],
+    sessions: [
+      {
+        id: 'wt-s',
+        project_id: 'p1',
+        name: 'feature',
+        branch: 'feat/worktree',
+        worktree_path: 'C:\\Users\\joe\\.sorcerer\\worktrees\\flow-budget\\feat',
+        status: 'active',
+        type: 'session'
+      }
+    ],
+    agents: []
+  } as any)
+  try {
+    await act(async () => root.render(<PopoutApp />))
+    expect(host.querySelector('.split-panel-name .tree-meta-badge')).toBeNull()
+    expect(host.querySelector('.split-panel-branch')?.getAttribute('title')).toBeNull()
+  } finally {
+    window.history.replaceState(null, '', original)
+  }
+})
+
 async function choosePanelAction(index: number, label: string) {
   act(() => host.querySelectorAll<HTMLButtonElement>('[aria-label="Panel actions"]')[index].click())
   const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent === label)!

@@ -3,6 +3,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { getApi } from '../api/client'
 import { observeTerminalSize } from '../utils/terminalSizing'
+import { handleShiftEnterKeyEvent, supportsMultilineShiftEnter } from '../utils/terminalKeyboard'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useUIStore } from '../stores/useUIStore'
@@ -140,6 +141,13 @@ function AttachedTerminal({ sessionId, pid, isFocused }: TerminalViewProps) {
             (e.key === 'ArrowUp' || e.key === 'ArrowDown') && e.type === 'keydown') {
           return false
         }
+        const shiftEnter = handleShiftEnterKeyEvent(e, {
+          enabled: supportsMultilineShiftEnter(
+            useSessionStore.getState().sessions.find((s) => s.id === sessionId)?.type
+          ),
+          write: (data) => getApi().terminal.write(sessionId, data)
+        })
+        if (shiftEnter !== null) return shiftEnter
         return true
       })
 

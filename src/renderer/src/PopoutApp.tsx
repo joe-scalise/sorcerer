@@ -4,6 +4,8 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { getApi } from './api/client'
 import { observeTerminalSize } from './utils/terminalSizing'
+import { handleShiftEnterKeyEvent, supportsMultilineShiftEnter } from './utils/terminalKeyboard'
+import { sameLocalPath } from '../../shared/worktree-branch'
 import { getFeatures } from './features'
 import { getAppliedTheme, getThemeById, applyTheme, toXtermTheme } from './themes'
 import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, SplitVerticalIcon, BalanceLayoutIcon, MaximizeIcon, MinimizeIcon, EyeIcon } from './components/icons'
@@ -119,6 +121,10 @@ function PanelHeaderInfo({ panelId, data }: { panelId: string | null; data: Enti
   }
 
   const project = data.projects.find((entry) => entry.id === session.project_id)
+  const isMainRepo = sameLocalPath(session.worktree_path, project?.path)
+  const branchTitle = isMainRepo && session.branch
+    ? `Main repository checkout on ${session.branch} — not a separate worktree`
+    : undefined
   return (
     <span className="split-panel-name">
       {project && (
@@ -129,27 +135,40 @@ function PanelHeaderInfo({ panelId, data }: { panelId: string | null; data: Enti
       )}
       {session.name}
       {session.branch && session.type !== 'quick-terminal' && (
-        <span className="split-panel-branch">
-          <GitBranchIcon />
-          {session.branch}
-        </span>
+        <>
+          {isMainRepo && (
+            <span className="tree-meta-badge" title={branchTitle}>
+              direct
+            </span>
+          )}
+          <span className="split-panel-branch" title={branchTitle}>
+            <GitBranchIcon />
+            {session.branch}
+          </span>
+        </>
       )}
     </span>
   )
 }
 
-export function PopoutTerminal({ sessionId, onExited, focusRequest = 0 }: {
+export function PopoutTerminal({ sessionId, sessionType, onExited, focusRequest = 0 }: {
   sessionId: string
+  sessionType?: Session['type']
   onExited: () => void
   focusRequest?: number | null
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<{ terminal: Terminal; fitAddon: FitAddon } | null>(null)
   const onExitedRef = useRef(onExited)
+  const sessionTypeRef = useRef(sessionType)
 
   useEffect(() => {
     onExitedRef.current = onExited
   }, [onExited])
+
+  useEffect(() => {
+    sessionTypeRef.current = sessionType
+  }, [sessionType])
 
   useEffect(() => {
     if (!containerRef.current) return
@@ -210,6 +229,11 @@ export function PopoutTerminal({ sessionId, onExited, focusRequest = 0 }: {
         }).catch(() => {})
         return false
       }
+      const shiftEnter = handleShiftEnterKeyEvent(e, {
+        enabled: supportsMultilineShiftEnter(sessionTypeRef.current),
+        write: (data) => getApi().terminal.write(sessionId, data)
+      })
+      if (shiftEnter !== null) return shiftEnter
       return true
     })
 
@@ -286,7 +310,15 @@ function PopoutLeafContent({
   }
 
   if (activeItem.status === 'active') {
-    return <PopoutTerminal key={activeItem.pid ?? activeItem.id} sessionId={activeItem.id} focusRequest={focusRequest} onExited={() => onExited(activeItem.id)} />
+    return (
+      <PopoutTerminal
+        key={activeItem.pid ?? activeItem.id}
+        sessionId={activeItem.id}
+        sessionType={session?.type}
+        focusRequest={focusRequest}
+        onExited={() => onExited(activeItem.id)}
+      />
+    )
   }
 
   if (session?.type === 'quick-terminal') {
