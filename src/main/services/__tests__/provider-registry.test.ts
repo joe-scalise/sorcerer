@@ -154,3 +154,56 @@ it('passes runner env defaults and preserves user overrides during non-PTY model
     else process.env.OPENCODE_DISABLE_AUTOUPDATE = savedOpenCode
   }
 })
+
+it('decorates skipUpdateChecks per provider from DB settings and defaults to true', async () => {
+  settings.set(
+    'providerRegistry',
+    JSON.stringify({
+      providers: [
+        { id: 'claude', name: 'Claude Code', detected: true, models: [] },
+        { id: 'antigravity', name: 'Antigravity CLI', detected: true, models: [] },
+        { id: 'codex', name: 'Codex CLI', detected: true, models: [] },
+        { id: 'opencode', name: 'OpenCode', detected: true, models: [] },
+        { id: 'copilot', name: 'GitHub Copilot CLI', detected: true, models: [] }
+      ],
+      refreshedAt: 1
+    })
+  )
+  settings.set('skipUpdateChecks.codex', 'false')
+  settings.set('skipUpdateChecks.copilot', 'true')
+
+  const providers = await listProviders(db)
+  expect(Object.fromEntries(providers.map((p) => [p.id, p.skipUpdateChecks]))).toEqual({
+    claude: true,
+    antigravity: true,
+    codex: false,
+    opencode: true,
+    copilot: true
+  })
+
+  // Also ensure background discovery keeps update checks suppressed even when user toggled off
+  const modelCalls: Array<{ command: string; env?: NodeJS.ProcessEnv }> = []
+  const savedAgy = process.env.AGY_CLI_DISABLE_AUTO_UPDATE
+  delete process.env.AGY_CLI_DISABLE_AUTO_UPDATE
+  settings.set('skipUpdateChecks.antigravity', 'false')
+  execFile.mockImplementation((command, args, options, cb) => {
+    if (args[0] === 'models') {
+      modelCalls.push({ command, env: (options as { env?: NodeJS.ProcessEnv }).env })
+      setImmediate(() => cb(null, '', ''))
+    } else {
+      setImmediate(() => cb(null, 'Usage: agy\n  --model <model>\nCommands:\n  models  List models', ''))
+    }
+    return { stdin: null }
+  })
+  try {
+    const refreshed = await refreshProviders(db)
+    expect(refreshed.find((p) => p.id === 'antigravity')?.skipUpdateChecks).toBe(false)
+    expect(modelCalls.some((call) => call.env?.AGY_CLI_DISABLE_AUTO_UPDATE === 'true')).toBe(true)
+    const raw = JSON.parse(settings.get('providerRegistry')!) as { providers: Array<Record<string, unknown>> }
+    expect(raw.providers.every((p) => !('skipUpdateChecks' in p))).toBe(true)
+  } finally {
+    execFile.mockReset()
+    if (savedAgy === undefined) delete process.env.AGY_CLI_DISABLE_AUTO_UPDATE
+    else process.env.AGY_CLI_DISABLE_AUTO_UPDATE = savedAgy
+  }
+})

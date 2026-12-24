@@ -89,6 +89,8 @@ describe('Copilot launch options', () => {
       COPILOT_AUTO_UPDATE: 'false',
       ELECTRON_RUN_AS_NODE: '1'
     })
+    expect(runner.getEnv('one', { skipUpdateChecks: false })).toEqual({ ELECTRON_RUN_AS_NODE: '1' })
+    expect(runner.getArgs({ skipUpdateChecks: false })).toEqual([loader])
     vi.stubEnv('COPILOT_AUTO_UPDATE', 'true')
     expect(runner.getEnv('one')).toEqual({ ELECTRON_RUN_AS_NODE: '1' })
   })
@@ -104,9 +106,11 @@ describe('Copilot launch options', () => {
   it('uses native model and interactive permission defaults without global history selection', () => {
     const runner = new CopilotRunner()
     expect(runner.getArgs({ hasHistory: true })).toEqual(['--no-auto-update'])
+    expect(runner.getArgs({ hasHistory: true, skipUpdateChecks: false })).toEqual([])
     vi.stubEnv('COPILOT_AUTO_UPDATE', '')
     delete process.env.COPILOT_AUTO_UPDATE
     expect(runner.getEnv('one')).toEqual({ COPILOT_AUTO_UPDATE: 'false' })
+    expect(runner.getEnv('one', { skipUpdateChecks: false })).toEqual({})
     vi.stubEnv('COPILOT_AUTO_UPDATE', 'true')
     expect(runner.getEnv('one')).toEqual({})
     vi.unstubAllEnvs()

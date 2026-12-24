@@ -44,13 +44,15 @@ Unsupported facets are explicit: Antigravity CLI uses its own MCP configuration 
 
 To avoid startup update banners, prompts, and background `update.lock` races across launched terminals, provider probes, and model discovery, Sorcerer disables automatic startup update checks by default for active providers. Manual CLI updates (`claude update`, `agy update`, `opencode upgrade`, package managers, etc.) continue to work.
 
+You can toggle this behavior per provider in **Settings → Providers → Skip update checks**. It is enabled by default, persisted as `skipUpdateChecks.<providerId>`, and applies on the next session or agent launch. Turning it off omits Sorcerer's startup update-suppression flags and env vars for that provider's launched terminals (background provider probes and model discovery still keep update checks disabled).
+
 | Provider | Default suppression | Mechanism | User override |
 |---|---|---|---|
-| **Claude Code** | `DISABLE_AUTOUPDATER=1` | Env var | Set `DISABLE_AUTOUPDATER=0` (or any value) in the environment inherited by Sorcerer |
-| **Antigravity CLI** | `AGY_CLI_DISABLE_AUTO_UPDATE=true` | Env var | Set `AGY_CLI_DISABLE_AUTO_UPDATE=false` in the environment inherited by Sorcerer |
-| **OpenCode** | `OPENCODE_DISABLE_AUTOUPDATE=true` | Env var | Set `OPENCODE_DISABLE_AUTOUPDATE=false` in the environment inherited by Sorcerer |
-| **GitHub Copilot CLI** | `--no-auto-update` and `COPILOT_AUTO_UPDATE=false` | CLI flag + env var | Set `COPILOT_AUTO_UPDATE=true` to override the env var (the `--no-auto-update` flag is still passed on launch) |
-| **Codex CLI** | `-c check_for_update_on_startup=false` | CLI flag | See caveat below; or set `check_for_update_on_startup = false` in `~/.codex/config.toml` |
+| **Claude Code** | `DISABLE_AUTOUPDATER=1` | Env var | Toggle **Skip update checks** off, or set `DISABLE_AUTOUPDATER=0` (or any value) in the environment inherited by Sorcerer |
+| **Antigravity CLI** | `AGY_CLI_DISABLE_AUTO_UPDATE=true` | Env var | Toggle **Skip update checks** off, or set `AGY_CLI_DISABLE_AUTO_UPDATE=false` in the environment inherited by Sorcerer |
+| **OpenCode** | `OPENCODE_DISABLE_AUTOUPDATE=true` | Env var | Toggle **Skip update checks** off, or set `OPENCODE_DISABLE_AUTOUPDATE=false` in the environment inherited by Sorcerer |
+| **GitHub Copilot CLI** | `--no-auto-update` and `COPILOT_AUTO_UPDATE=false` | CLI flag + env var | Toggle **Skip update checks** off, or set `COPILOT_AUTO_UPDATE=true` to override the env var (`--no-auto-update` is omitted only when the toggle is off) |
+| **Codex CLI** | `-c check_for_update_on_startup=false` | CLI flag | Toggle **Skip update checks** off; or set `check_for_update_on_startup = false` in `~/.codex/config.toml` |
 
 Environment defaults only apply when the variable is unset (`undefined`) in Sorcerer's inherited environment, so explicit user settings are preserved across sessions, probes, and non-PTY model discovery (`agy models`, `opencode models`). Sorcerer does not overwrite `OPENCODE_CONFIG_CONTENT` or use umbrella flags such as `DISABLE_UPDATES` or `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`.
 

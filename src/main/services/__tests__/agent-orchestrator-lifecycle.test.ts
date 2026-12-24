@@ -17,7 +17,9 @@ vi.mock('../provider-runners', () => {
     getProviderRunner: () => runner,
     findProviderRunner: () => runner,
     requireProviderRunner: () => runner,
-    isDeprecatedProvider: () => false
+    isDeprecatedProvider: () => false,
+    shouldSkipProviderUpdateChecks: (getSetting: (key: string) => string | undefined, providerId: string) =>
+      getSetting(`skipUpdateChecks.${providerId}`) !== 'false'
   }
 })
 

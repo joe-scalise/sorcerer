@@ -1117,6 +1117,16 @@ function ProvidersTab() {
     }
   }
 
+  const saveSkipUpdateChecks = async (providerId: string, enabled: boolean) => {
+    try {
+      await getApi().settings.set(`skipUpdateChecks.${providerId}`, enabled ? 'true' : 'false')
+      await reload()
+      window.dispatchEvent(new CustomEvent('sorcerer:providers-updated'))
+    } catch (err: any) {
+      addToast(`Failed to save update check preference: ${err?.message || 'Unknown error'}`, 'error')
+    }
+  }
+
   const lastCheckedAt = providers.reduce((latest, provider) => Math.max(latest, provider.lastCheckedAt || 0), 0)
   const lastCheckedLabel = lastCheckedAt
     ? new Date(lastCheckedAt * 1000).toLocaleString()
@@ -1243,6 +1253,20 @@ function ProvidersTab() {
                   ) : (
                     <span className="settings-row-desc">This provider does not expose model override via CLI.</span>
                   )}
+                </div>
+                <div className="provider-card-control-group">
+                  <div className="provider-card-toggle-row">
+                    <span className="provider-card-control-label">Skip update checks</span>
+                    <Toggle
+                      checked={provider.skipUpdateChecks !== false}
+                      onChange={(next) => { void saveSkipUpdateChecks(provider.id, next) }}
+                      disabled={disabled || !isElectron}
+                      label={`Skip update checks for ${provider.name}`}
+                    />
+                  </div>
+                  <span className="settings-row-desc">
+                    Suppresses startup update banners on next launch. Explicit env vars still win.
+                  </span>
                 </div>
               </div>
             </div>

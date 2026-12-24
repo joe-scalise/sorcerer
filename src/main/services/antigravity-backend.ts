@@ -342,9 +342,9 @@ export class AntigravityRunner implements ProviderRunner {
     return args
   }
 
-  getEnv(_id: string): Record<string, string> {
+  getEnv(_id: string, options?: { skipUpdateChecks?: boolean }): Record<string, string> {
     return {
-      ...envDefault('AGY_CLI_DISABLE_AUTO_UPDATE', 'true')
+      ...(options?.skipUpdateChecks !== false ? envDefault('AGY_CLI_DISABLE_AUTO_UPDATE', 'true') : {})
     }
   }
 }

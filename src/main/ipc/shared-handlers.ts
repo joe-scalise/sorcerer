@@ -16,7 +16,7 @@ import { DatabaseService } from '../services/database-service'
 import { projectPathKey } from '../services/project-path'
 import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
-import { findProviderRunner, getProviderRunners, isDeprecatedProvider, requireProviderRunner } from '../services/provider-runners'
+import { findProviderRunner, getProviderRunners, isDeprecatedProvider, requireProviderRunner, shouldSkipProviderUpdateChecks } from '../services/provider-runners'
 import type { ProviderSessionBackend } from '../services/provider-session-backend'
 import { getDefaultProviderId, listProviders as listProviderRegistry, refreshProviders as refreshProviderRegistry, resolveLaunchModel } from '../services/provider-registry'
 import { isSafeAutomaticallyAdvertisedIpv4 } from '../server/remote-network'
@@ -2038,9 +2038,11 @@ export async function createSession(
 
   ensureProviderTrust(resolvedProvider, worktreePath)
 
+  const skipUpdateChecks = shouldSkipProviderUpdateChecks((key) => db.getSetting(key), runner.id)
   const args = runner.getArgs({
     bypassPermissions: skipPerms,
-    model: resolvedModel
+    model: resolvedModel,
+    skipUpdateChecks
   })
 
   if (sessionPlan) args.push(...sessionPlan.args)
@@ -2053,7 +2055,7 @@ export async function createSession(
   await pty.spawn(id, worktreePath, {
     command: runner.resolveBinary(),
     args,
-    env: runner.getEnv(id)
+    env: runner.getEnv(id, { skipUpdateChecks })
   })
   const pid = pty.getPid(id)
   console.log(`[session:create] ${resolvedProvider} spawned, pid:`, pid)
@@ -2333,9 +2335,11 @@ async function restartSessionProcess(
     assertLaunchTarget(db, pty, 'session', sessionId)
     ensureProviderTrust(provider, cwd)
 
+    const skipUpdateChecks = shouldSkipProviderUpdateChecks((key) => db.getSetting(key), runner!.id)
     const args = runner!.getArgs({
       bypassPermissions: session.bypass_permissions !== 0,
-      model: resolvedModel
+      model: resolvedModel,
+      skipUpdateChecks
     })
 
     let restoreLaunchExclusions: (() => void) | undefined
@@ -2402,7 +2406,7 @@ async function restartSessionProcess(
       await pty.spawn(sessionId, cwd, {
         command: runner!.resolveBinary(),
         args,
-        env: runner!.getEnv(sessionId)
+        env: runner!.getEnv(sessionId, { skipUpdateChecks })
       })
     } catch (error) {
       restoreLaunchExclusions?.()
@@ -2468,6 +2472,7 @@ async function resumeSessionProcess(
     assertLaunchTarget(db, pty, 'session', sessionId)
     ensureProviderTrust(provider, cwd)
 
+    const skipUpdateChecks = shouldSkipProviderUpdateChecks((key) => db.getSetting(key), runner.id)
     let args: string[]
 
     if (runner.sessionBackend) {
@@ -2484,7 +2489,7 @@ async function resumeSessionProcess(
         captured = Boolean(targetId)
       }
       const plan = runner.sessionBackend.resume(targetId, cwd)
-      args = [...runner.getArgs({ bypassPermissions: session.bypass_permissions !== 0, model: resolvedModel }), ...plan.args]
+      args = [...runner.getArgs({ bypassPermissions: session.bypass_permissions !== 0, model: resolvedModel, skipUpdateChecks }), ...plan.args]
       const now = Math.floor(Date.now() / 1000)
       db.updateSession(sessionId, {
         ...(captured && targetId ? {
@@ -2538,7 +2543,8 @@ async function resumeSessionProcess(
 
       args = runner.getArgs({
         bypassPermissions: session.bypass_permissions !== 0,
-        model: resolvedModel
+        model: resolvedModel,
+        skipUpdateChecks
       })
 
       if (claudeSessionId) {
@@ -2589,7 +2595,8 @@ async function resumeSessionProcess(
 
       const baseArgs = runner.getArgs({
         bypassPermissions: session.bypass_permissions !== 0,
-        model: resolvedModel
+        model: resolvedModel,
+        skipUpdateChecks
       })
 
       args = ['resume', providerSessionId, ...baseArgs]
@@ -2606,7 +2613,8 @@ async function resumeSessionProcess(
       args = runner.getArgs({
         bypassPermissions: session.bypass_permissions !== 0,
         model: resolvedModel,
-        hasHistory: true
+        hasHistory: true,
+        skipUpdateChecks
       })
       console.log(`[session:resume] ${sessionId}: provider=${provider} mode=history cwd=${cwd}`)
     }
@@ -2614,7 +2622,7 @@ async function resumeSessionProcess(
     await pty.spawn(sessionId, cwd, {
       command: runner.resolveBinary(),
       args,
-      env: runner.getEnv(sessionId)
+      env: runner.getEnv(sessionId, { skipUpdateChecks })
     })
     launchModel = resolvedModel
 
@@ -2961,12 +2969,14 @@ async function startAgentProcess(
   assertLaunchTarget(db, pty, 'agent', agentId)
   ensureProviderTrust(provider, cwd)
 
+  const skipUpdateChecks = shouldSkipProviderUpdateChecks((key) => db.getSetting(key), runner.id)
   const args = runner.getArgs({
     mission: agent.mission as string,
     systemPrompt: agent.system_prompt as string,
     mcpConfig: agent.mcp_config as string,
     bypassPermissions: agent.bypass_permissions !== 0,
-    model: resolvedModel
+    model: resolvedModel,
+    skipUpdateChecks
   })
 
   let providerSessionId: string | null | undefined
@@ -3003,7 +3013,7 @@ async function startAgentProcess(
     await pty.spawn(agentId, cwd, {
       command: runner.resolveBinary(),
       args,
-      env: runner.getEnv(agentId)
+      env: runner.getEnv(agentId, { skipUpdateChecks })
     })
   } catch (error) {
     restoreLaunchExclusions?.()
@@ -3066,13 +3076,15 @@ async function resumeAgentProcess(
   assertLaunchTarget(db, pty, 'agent', agentId)
   ensureProviderTrust(provider, cwd)
 
+  const skipUpdateChecks = shouldSkipProviderUpdateChecks((key) => db.getSetting(key), runner.id)
   const args = runner.getArgs({
     mission: agent.mission as string,
     systemPrompt: agent.system_prompt as string,
     mcpConfig: agent.mcp_config as string,
     bypassPermissions: agent.bypass_permissions !== 0,
     model: resolvedModel,
-    hasHistory: true
+    hasHistory: true,
+    skipUpdateChecks
   })
 
   if (sessionPlan) args.push(...sessionPlan.args)
@@ -3084,7 +3096,7 @@ async function resumeAgentProcess(
   await pty.spawn(agentId, cwd, {
     command: runner.resolveBinary(),
     args,
-    env: runner.getEnv(agentId)
+    env: runner.getEnv(agentId, { skipUpdateChecks })
   })
   const pid = pty.getPid(agentId)
   await persistTerminalLaunch(pty, agentId, () => db.updateAgent(agentId, {
@@ -3130,13 +3142,15 @@ async function restartAgentProcess(
   assertLaunchTarget(db, pty, 'agent', agentId)
   ensureProviderTrust(provider, cwd)
 
+  const skipUpdateChecks = shouldSkipProviderUpdateChecks((key) => db.getSetting(key), runner.id)
   const args = runner.getArgs({
     mission: agent.mission as string,
     systemPrompt: agent.system_prompt as string,
     mcpConfig: agent.mcp_config as string,
     bypassPermissions: agent.bypass_permissions !== 0,
     model: resolvedModel,
-    hasHistory: false
+    hasHistory: false,
+    skipUpdateChecks
   })
 
   let providerSessionId: string | null | undefined
@@ -3173,7 +3187,7 @@ async function restartAgentProcess(
     await pty.spawn(agentId, cwd, {
       command: runner.resolveBinary(),
       args,
-      env: runner.getEnv(agentId)
+      env: runner.getEnv(agentId, { skipUpdateChecks })
     })
   } catch (error) {
     restoreLaunchExclusions?.()

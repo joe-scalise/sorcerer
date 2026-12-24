@@ -384,6 +384,7 @@ describe('AntigravityRunner and provider deprecation', () => {
     vi.stubEnv('AGY_CLI_DISABLE_AUTO_UPDATE', '')
     delete process.env.AGY_CLI_DISABLE_AUTO_UPDATE
     expect(runner.getEnv('session-1')).toEqual({ AGY_CLI_DISABLE_AUTO_UPDATE: 'true' })
+    expect(runner.getEnv('session-1', { skipUpdateChecks: false })).toEqual({})
     vi.stubEnv('AGY_CLI_DISABLE_AUTO_UPDATE', 'false')
     expect(runner.getEnv('session-1')).toEqual({})
     vi.unstubAllEnvs()

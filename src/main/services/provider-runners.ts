@@ -30,12 +30,20 @@ export interface ProviderRunner {
     bypassPermissions?: boolean
     hasHistory?: boolean
     model?: string
+    skipUpdateChecks?: boolean
   }): string[]
-  getEnv(id: string): Record<string, string>
+  getEnv(id: string, options?: { skipUpdateChecks?: boolean }): Record<string, string>
 }
 
 export function envDefault(key: string, value: string): Record<string, string> {
   return process.env[key] === undefined ? { [key]: value } : {}
+}
+
+export function shouldSkipProviderUpdateChecks(
+  getSetting: (key: string) => string | undefined,
+  providerId: string
+): boolean {
+  return getSetting(`skipUpdateChecks.${providerId}`) !== 'false'
 }
 
 export class ClaudeRunner implements ProviderRunner {
@@ -87,6 +95,7 @@ export class ClaudeRunner implements ProviderRunner {
     bypassPermissions?: boolean
     hasHistory?: boolean
     model?: string
+    skipUpdateChecks?: boolean
   }): string[] {
     const args: string[] = []
     if (data.bypassPermissions) args.push('--dangerously-skip-permissions')
@@ -106,10 +115,10 @@ export class ClaudeRunner implements ProviderRunner {
     return args
   }
 
-  getEnv(id: string): Record<string, string> {
+  getEnv(id: string, options?: { skipUpdateChecks?: boolean }): Record<string, string> {
     return {
       CLAUDE_CODE_TASK_LIST_ID: id,
-      ...envDefault('DISABLE_AUTOUPDATER', '1')
+      ...(options?.skipUpdateChecks !== false ? envDefault('DISABLE_AUTOUPDATER', '1') : {})
     }
   }
 }
@@ -168,9 +177,10 @@ export class CodexRunner implements ProviderRunner {
     bypassPermissions?: boolean
     hasHistory?: boolean
     model?: string
+    skipUpdateChecks?: boolean
   }): string[] {
     const args: string[] = []
-    if (this.supportsConfigFlag) {
+    if (data.skipUpdateChecks !== false && this.supportsConfigFlag) {
       args.push('-c', 'check_for_update_on_startup=false')
     }
     // Closest equivalent to Claude's --dangerously-skip-permissions:
@@ -186,7 +196,7 @@ export class CodexRunner implements ProviderRunner {
     return args
   }
 
-  getEnv(_id: string): Record<string, string> {
+  getEnv(_id: string, _options?: { skipUpdateChecks?: boolean }): Record<string, string> {
     return {}
   }
 }
@@ -241,6 +251,7 @@ export class OpenCodeRunner implements ProviderRunner {
     bypassPermissions?: boolean
     hasHistory?: boolean
     model?: string
+    skipUpdateChecks?: boolean
   }): string[] {
     if (data.mission) {
       // Non-interactive: `opencode run [--model m] <message>`
@@ -260,9 +271,9 @@ export class OpenCodeRunner implements ProviderRunner {
     return args
   }
 
-  getEnv(_id: string): Record<string, string> {
+  getEnv(_id: string, options?: { skipUpdateChecks?: boolean }): Record<string, string> {
     return {
-      ...envDefault('OPENCODE_DISABLE_AUTOUPDATE', 'true')
+      ...(options?.skipUpdateChecks !== false ? envDefault('OPENCODE_DISABLE_AUTOUPDATE', 'true') : {})
     }
   }
 }

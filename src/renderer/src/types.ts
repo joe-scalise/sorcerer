@@ -135,6 +135,7 @@ export interface ProviderInfo {
   lastCheckedAt: number
   defaultModel: string
   isDefault: boolean
+  skipUpdateChecks: boolean
 }
 
 // ── Quick Notes ────────────────────────────────────────────────────

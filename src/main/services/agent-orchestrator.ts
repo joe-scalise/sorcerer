@@ -20,7 +20,7 @@ import { DatabaseService } from './database-service'
 import { PTYService } from './pty-service'
 import { persistTerminalLaunch } from './terminal-launch'
 import { clearProviderLaunchExclusions, collectProviderExcludeIds, ensureProviderTrust, snapshotProviderLaunchExclusions } from '../ipc/shared-handlers'
-import { findProviderRunner, isDeprecatedProvider, requireProviderRunner } from './provider-runners'
+import { findProviderRunner, isDeprecatedProvider, requireProviderRunner, shouldSkipProviderUpdateChecks } from './provider-runners'
 import { resolveLaunchModel } from './provider-registry'
 
 interface RunningAgent {
@@ -165,13 +165,15 @@ export class AgentOrchestrator {
     const latestRun = this.db.getLatestAgentRun(agentId)
     const hasHistory = latestRun !== undefined
 
+    const skipUpdateChecks = shouldSkipProviderUpdateChecks((key) => this.db.getSetting(key), runner.id)
     const args = runner.getArgs({
       mission: agent.mission as string,
       systemPrompt: agent.system_prompt as string,
       mcpConfig: agent.mcp_config as string,
       bypassPermissions: agent.bypass_permissions !== 0,
       hasHistory,
-      model: resolvedModel
+      model: resolvedModel,
+      skipUpdateChecks
     })
 
     let providerSessionId: string | null | undefined
@@ -222,7 +224,7 @@ export class AgentOrchestrator {
 
     try {
       await this.pty.spawn(agentId, cwd, {
-        command: runner.resolveBinary(), args, env: runner.getEnv(agentId)
+        command: runner.resolveBinary(), args, env: runner.getEnv(agentId, { skipUpdateChecks })
       })
     } catch (error) {
       restoreLaunchExclusions?.()

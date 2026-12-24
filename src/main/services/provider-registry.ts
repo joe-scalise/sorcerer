@@ -1,7 +1,12 @@
 import { cliModels, localModels } from './provider-models'
 import { probeProviderBinary } from './provider-probe'
 import { DatabaseService } from './database-service'
-import { findProviderRunner, getProviderRunners, type ProviderRunner } from './provider-runners'
+import {
+  findProviderRunner,
+  getProviderRunners,
+  shouldSkipProviderUpdateChecks,
+  type ProviderRunner
+} from './provider-runners'
 
 const PROVIDER_REGISTRY_KEY = 'providerRegistry'
 const LEGACY_DEFAULT_MODEL_KEY = 'defaultModel'
@@ -30,6 +35,7 @@ interface StoredProviderRegistry {
 export interface ProviderRegistryEntry extends StoredProviderEntry {
   defaultModel: string
   isDefault: boolean
+  skipUpdateChecks: boolean
 }
 
 export async function getDefaultProviderId(db: DatabaseService): Promise<string> {
@@ -88,10 +94,11 @@ export function refreshProviders(db: DatabaseService): Promise<ProviderRegistryE
   // commands finish. Startup broadcasts providers:updated after the full scan.
   const result = detected.then(async providers => {
     const entries: StoredProviderEntry[] = []
-    for (const { defaultModel, isDefault, ...provider } of providers) {
+    for (const { defaultModel, isDefault, skipUpdateChecks, ...provider } of providers) {
       if (provider.supportsModelOverride && provider.binaryPath) {
         const runner = findProviderRunner(provider.id)
-        const env = { ...process.env, ...runner?.getEnv('provider-models') }
+        // Always suppress update checks during background model discovery scans.
+        const env = { ...process.env, ...runner?.getEnv('provider-models', { skipUpdateChecks: true }) }
         const models = await cliModels(provider.id, provider.binaryPath, help.get(provider.id) || '', controller.signal, env).catch(() => [])
         controller.signal.throwIfAborted()
         if (models.length) {
@@ -131,7 +138,8 @@ function decorateProviders(
   return providers.map((provider) => ({
     ...provider,
     defaultModel: getDefaultModel(db, provider, defaultProviderId),
-    isDefault: provider.id === defaultProviderId
+    isDefault: provider.id === defaultProviderId,
+    skipUpdateChecks: shouldSkipProviderUpdateChecks((key) => db.getSetting(key), provider.id)
   }))
 }
 

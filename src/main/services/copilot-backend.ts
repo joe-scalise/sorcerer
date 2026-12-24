@@ -135,7 +135,10 @@ export class CopilotRunner implements ProviderRunner {
       throw new Error('Copilot missions run without permission prompts. Enable unattended mode for this Agent, or use an interactive Project session.')
     }
     this.resolveBinary()
-    const args: string[] = [...(this.npmLoader ? [this.npmLoader] : []), '--no-auto-update']
+    const args: string[] = [
+      ...(this.npmLoader ? [this.npmLoader] : []),
+      ...(data.skipUpdateChecks !== false ? ['--no-auto-update'] : [])
+    ]
     // Older versions use --config-dir rather than honoring COPILOT_HOME.
     if (process.env.COPILOT_HOME) args.push('--config-dir', path.resolve(process.env.COPILOT_HOME))
     if (data.bypassPermissions) args.push('--allow-all')
@@ -152,9 +155,9 @@ export class CopilotRunner implements ProviderRunner {
     this.resolveBinary()
     return [...(this.npmLoader ? [this.npmLoader] : []), '--help']
   }
-  getEnv(_id: string): Record<string, string> {
+  getEnv(_id: string, options?: { skipUpdateChecks?: boolean }): Record<string, string> {
     return {
-      ...envDefault('COPILOT_AUTO_UPDATE', 'false'),
+      ...(options?.skipUpdateChecks !== false ? envDefault('COPILOT_AUTO_UPDATE', 'false') : {}),
       ...(this.npmLoader ? { ELECTRON_RUN_AS_NODE: '1' } : {})
     }
   }

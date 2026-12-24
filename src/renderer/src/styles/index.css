@@ -3356,6 +3356,12 @@ button:focus-visible,
   height: 10px;
 }
 
+.split-panel-direct-badge {
+  font-weight: 400;
+  line-height: 1;
+  margin-left: 2px;
+}
+
 .split-panel-actions {
   display: flex;
   align-items: center;
@@ -4018,7 +4024,14 @@ button:focus-visible,
 
 .provider-card-controls {
   display: flex;
-  align-items: flex-start;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+}
+
+.provider-card-toggle-row {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 10px;
 }

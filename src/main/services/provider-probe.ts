@@ -14,7 +14,8 @@ export function probeProviderBinary(binaryPath: string, runner: ProviderRunner, 
   const command = useShell ? `"${binaryPath}"` : binaryPath
   return new Promise(resolve => {
     const child = execFile(command, args, {
-      env: { ...process.env, ...runner.getEnv('provider-probe') },
+      // Always suppress update checks during background provider probes.
+      env: { ...process.env, ...runner.getEnv('provider-probe', { skipUpdateChecks: true }) },
       encoding: 'utf8',
       timeout: 4000,
       signal,
