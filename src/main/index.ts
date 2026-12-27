@@ -301,7 +301,7 @@ async function createWindow(): Promise<void> {
             height: 36
           }
         }),
-    backgroundColor: '#111114',
+    backgroundColor: '#0f0e0c',
     webPreferences: {
       preload: path.join(__dirname, '../preload/index.js'),
       contextIsolation: true,

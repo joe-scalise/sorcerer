@@ -30,11 +30,15 @@ import { useQuickNotesStore } from './stores/useQuickNotesStore'
 import { useToastStore } from './stores/useToastStore'
 import { clampSpotlightBlur, useUIStore } from './stores/useUIStore'
 import { useRightPanelStore } from './stores/useRightPanelStore'
+import { useAnimationSettings } from './hooks/useAnimationSettings'
+import { AsciiBolt } from './components/EmptyWindow'
+import { ParticleCanvas } from './components/ParticleCanvas'
 
 export function App() {
   useKeyboardShortcuts()
   const [briefingOpen, setBriefingOpen] = useState(false)
   const workspace = useWorkspaceRestore()
+  const { emptyAnimation } = useAnimationSettings()
   const closeBriefing = useCallback(() => setBriefingOpen(false), [])
   const activeDialog = useUIStore((s) => s.activeDialog)
   const spotlightMode = useUIStore((s) => s.spotlightMode)
@@ -335,13 +339,27 @@ export function App() {
       style={{ '--spotlight-blur': `${clampSpotlightBlur(spotlightBlur)}px` } as CSSProperties}
     >
       <Sidebar />
-      {workspace.status === 'ready' ? <MainContent /> : (
+      {workspace.status === 'ready' ? <MainContent /> : workspace.status === 'failed' ? (
         <main className="main-content">
           <div className="terminal-placeholder" role="status">
-            {workspace.status === 'failed' ? <>
-              Could not load your workspace.
-              <button className="terminal-restart-btn" onClick={workspace.retry}>Retry</button>
-            </> : 'Restoring workspace…'}
+            Could not load your workspace.
+            <button className="terminal-restart-btn" onClick={workspace.retry}>Retry</button>
+          </div>
+        </main>
+      ) : (
+        <main className="main-content">
+          <div className="launch-screen" role="status" aria-live="polite">
+            {emptyAnimation === 'particles' ? (
+              <>
+                <ParticleCanvas />
+                <div className="empty-mark" aria-hidden="true" />
+              </>
+            ) : emptyAnimation === 'ascii' ? (
+              <AsciiBolt className="ascii-bolt--launch" />
+            ) : (
+              <div className="empty-mark" aria-hidden="true" />
+            )}
+            <div className="launch-screen-status">Restoring workspace…</div>
           </div>
         </main>
       )}

@@ -692,7 +692,7 @@ function RemoteTab() {
   }
 
   if (loading) {
-    return <div className="settings-row"><span className="settings-row-label">Loading...</span></div>
+    return <div className="settings-row" role="status"><span className="settings-row-label">Loading…</span></div>
   }
 
   return (
@@ -1154,7 +1154,7 @@ function ProvidersTab() {
     : 'Not checked yet'
 
   if (loading && providers.length === 0) {
-    return <div className="settings-row"><span className="settings-row-label">Loading...</span></div>
+    return <div className="settings-row" role="status"><span className="settings-row-label">Loading…</span></div>
   }
 
   return (

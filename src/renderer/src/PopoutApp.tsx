@@ -22,6 +22,9 @@ import { useQuickNotesStore } from './stores/useQuickNotesStore'
 import { findLeaf, findLeafBySession, getAllSessionIds, getFirstLeaf, useUIStore } from './stores/useUIStore'
 import { balanceLayout, insertSplit, pruneLayout, resizeSplit } from './utils/splitLayout'
 import { SplitContainer } from './components/SplitContainer'
+import { AsciiBolt } from './components/EmptyWindow'
+import { ParticleCanvas } from './components/ParticleCanvas'
+import { useAnimationSettings } from './hooks/useAnimationSettings'
 import type { SorcererTheme } from './themes'
 import type { Agent, Project, Session, SplitLeaf, SplitNode } from './types'
 import '@xterm/xterm/css/xterm.css'
@@ -416,6 +419,7 @@ function PopoutLeafContent({
 }
 
 function PopoutWorkspace({ params }: { params: PopoutParams }) {
+  const { emptyAnimation } = useAnimationSettings()
   const [data, setData] = useState<EntityMap>({ sessions: [], agents: [], projects: [] })
   const [splitRoot, setSplitRoot] = useState<SplitNode>(() => ({
     type: 'leaf',
@@ -706,16 +710,31 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
             <PanelHeaderInfo panelId={panelId} data={data} />
             <div className="split-panel-actions">
               <PanelActionsMenu items={panelMenuItems} />
-              <button className="split-panel-close" onClick={(e) => {
-                e.stopPropagation()
-                void closeLeaf(node.id, panelId)
-              }}>&times;</button>
+              <button
+                type="button"
+                className="split-panel-close"
+                aria-label="Close panel"
+                title="Close panel"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  void closeLeaf(node.id, panelId)
+                }}
+              >&times;</button>
             </div>
           </div>
           <div className="split-panel-body">
             {isEmpty ? (
-              <div className="terminal-placeholder">
-                <TerminalIcon className="terminal-placeholder-icon" />
+              <div className="terminal-placeholder terminal-placeholder--empty">
+                {emptyAnimation === 'particles' ? (
+                  <>
+                    <ParticleCanvas />
+                    <div className="empty-mark empty-mark--panel" aria-hidden="true" />
+                  </>
+                ) : emptyAnimation === 'ascii' ? (
+                  <AsciiBolt className="ascii-bolt--panel" />
+                ) : (
+                  <div className="empty-mark empty-mark--panel" aria-hidden="true" />
+                )}
                 <div className="terminal-placeholder-text">
                   {getFeatures().standaloneAgents ? 'Click a session, agent, or notes entry in the sidebar to open it here' : 'Click a session or notes entry in the sidebar to open it here'}
                 </div>

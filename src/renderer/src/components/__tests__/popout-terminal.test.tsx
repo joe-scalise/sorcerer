@@ -24,7 +24,8 @@ const mocks = vi.hoisted(() => ({
   settings: vi.fn(),
   resume: vi.fn(),
   resize: vi.fn(),
-  write: vi.fn()
+  write: vi.fn(),
+  emptyAnimation: 'ascii' as 'ascii' | 'particles' | 'off'
 }))
 vi.mock('@xterm/xterm', () => ({ Terminal: class {
   options: Record<string, any>
@@ -49,7 +50,14 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = vi.fn() } }))
 vi.mock('../Updates', () => ({ Updates: () => null }))
 vi.mock('../OrphanWorkspaceBanner', () => ({ OrphanWorkspaceBanner: () => null }))
-vi.mock('../ParticleCanvas', () => ({ ParticleCanvas: () => null }))
+vi.mock('../ParticleCanvas', () => ({ ParticleCanvas: () => <canvas className="particle-canvas-stub" /> }))
+vi.mock('../../hooks/useAnimationSettings', () => ({
+  useAnimationSettings: () => ({
+    emptyAnimation: mocks.emptyAnimation,
+    particlesEnabled: false,
+    particleIntensity: 0.5
+  })
+}))
 vi.mock('../../api/client', () => ({ getApi: () => ({
   settings: { get: mocks.settings },
   session: { resume: mocks.resume },
@@ -76,6 +84,7 @@ let host: HTMLDivElement
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.instances.length = 0
+  mocks.emptyAnimation = 'ascii'
   mocks.settings.mockResolvedValue(undefined)
   mocks.subscribe.mockReturnValue(mocks.unsubscribe)
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -575,5 +584,42 @@ it.each(['main', 'popout'] as const)('wires custom linkHandler and plain-text li
     useUIStore.setState({ pendingExternalLink: null })
     if (previousPlatform === undefined) delete document.documentElement.dataset.platform
     else document.documentElement.dataset.platform = previousPlatform
+  }
+})
+
+it('renders empty split panel animation matching emptyAnimation and accessible close button in PopoutApp', async () => {
+  const original = window.location.href
+  window.history.replaceState(null, '', '?popout=terminal:a&windowId=w')
+  try {
+    mocks.emptyAnimation = 'ascii'
+    await act(async () => root.render(<PopoutApp />))
+    const closeBtn = host.querySelector<HTMLButtonElement>('.split-panel-close')!
+    expect(closeBtn.getAttribute('type')).toBe('button')
+    expect(closeBtn.getAttribute('aria-label')).toBe('Close panel')
+    expect(closeBtn.getAttribute('title')).toBe('Close panel')
+
+    await choosePanelAction(0, 'Split Right')
+    const emptyPanel = host.querySelector('.terminal-placeholder.terminal-placeholder--empty')!
+    expect(emptyPanel.querySelector('pre.ascii-bolt.ascii-bolt--panel')).toBeTruthy()
+    expect(emptyPanel.querySelector('.empty-mark--panel')).toBeNull()
+    expect(emptyPanel.textContent).toContain('Click a session or notes entry in the sidebar to open it here')
+
+    mocks.emptyAnimation = 'particles'
+    await act(async () => root.render(<PopoutApp key="particles" />))
+    await choosePanelAction(0, 'Split Right')
+    const particlePanel = host.querySelector('.terminal-placeholder.terminal-placeholder--empty')!
+    expect(particlePanel.querySelector('canvas.particle-canvas-stub')).toBeTruthy()
+    expect(particlePanel.querySelector('.empty-mark.empty-mark--panel')).toBeTruthy()
+    expect(particlePanel.querySelector('pre.ascii-bolt')).toBeNull()
+
+    mocks.emptyAnimation = 'off'
+    await act(async () => root.render(<PopoutApp key="off" />))
+    await choosePanelAction(0, 'Split Right')
+    const offPanel = host.querySelector('.terminal-placeholder.terminal-placeholder--empty')!
+    expect(offPanel.querySelector('.empty-mark.empty-mark--panel')).toBeTruthy()
+    expect(offPanel.querySelector('pre.ascii-bolt')).toBeNull()
+    expect(offPanel.querySelector('canvas')).toBeNull()
+  } finally {
+    window.history.replaceState(null, '', original)
   }
 })

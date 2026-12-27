@@ -7,8 +7,124 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,400;0,9..40,500;0,9..40,600;1,9..40,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+    <style>
+      html, body {
+        margin: 0;
+        background: #0f0e0c;
+      }
+      #boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: grid;
+        place-items: center;
+        background: #0f0e0c;
+        opacity: 1;
+        transition: opacity 180ms ease;
+      }
+      .boot-splash-center {
+        display: grid;
+        justify-items: center;
+        gap: clamp(12px, 3vh, 24px);
+      }
+      .boot-splash-bolt {
+        margin: 0;
+        color: #e2a445;
+        font: 600 min(11px, 3vw, 1.95vh)/0.94 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-variant-ligatures: none;
+        letter-spacing: 0;
+        white-space: pre;
+        user-select: none;
+        background: linear-gradient(150deg, #ede6d8 8%, #e2a445 48%, #a69e8e 98%);
+        background-clip: text;
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .boot-splash-status {
+        color: #a69e8e;
+        font: 400 12px/1.4 "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        letter-spacing: 0.02em;
+        opacity: 0.78;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #boot-splash {
+          transition: none;
+        }
+      }
+    </style>
   </head>
   <body>
+    <div id="boot-splash" role="status" aria-live="polite">
+      <div class="boot-splash-center">
+        <pre class="boot-splash-bolt" aria-hidden="true"></pre>
+        <span class="boot-splash-status">Starting Sorcerer…</span>
+      </div>
+    </div>
+    <script>
+      (function () {
+        var splash = document.getElementById('boot-splash');
+        if (!splash) return;
+        if (window.location.search.indexOf('popout=') !== -1) {
+          splash.remove();
+          return;
+        }
+        var pre = splash.querySelector('.boot-splash-bolt');
+        if (!pre) return;
+        var columns = 48;
+        var lines = 32;
+        var cells = [];
+        for (var row = 0; row < lines; row++) {
+          var y = (row + 0.5) / 2;
+          if (y < 1 || y > 15) continue;
+          var left = y < 9 ? 9.5 - (y - 1) * 6.5 / 8 : 7 - (y - 9) / 12;
+          var right = y < 7 ? 9.5 - (y - 1) / 12 : 13 - (y - 7) * 6.5 / 8;
+          for (var col = 0; col < columns; col++) {
+            var x = (col + 0.5) / 3;
+            if (x < left || x > right) continue;
+            var edge = Math.min(x - left, right - x);
+            var facet = x + y * 0.46 < 11.6;
+            cells.push({
+              index: row * (columns + 1) + col,
+              distance: y - x * 0.23,
+              tone: edge < 0.3 ? 5 : facet ? 2 : 4,
+              phase: (col * 31 + row * 11) % 17
+            });
+          }
+        }
+        var ramp = '.:+x*#%@';
+        var blank = [];
+        for (var r = 0; r < lines; r++) blank.push(new Array(columns + 1).join(' '));
+        var paper = blank.join('\n');
+        function boltFrame(seconds) {
+          var chars = paper.split('');
+          var pulse = (seconds * 7 + 5) % 27 - 3;
+          for (var i = 0; i < cells.length; i++) {
+            var cell = cells[i];
+            var wave = Math.max(0, 1 - Math.abs(cell.distance - pulse) / 2.2);
+            var shimmer = Math.round(Math.sin(cell.phase + seconds * 2.2));
+            chars[cell.index] = ramp[Math.min(ramp.length - 1, cell.tone + shimmer + Math.round(4 * wave))];
+          }
+          return chars.join('');
+        }
+        pre.textContent = boltFrame(0);
+        var reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        var timer = null;
+        var start = (window.performance && performance.now ? performance.now() : Date.now());
+        if (!reduced) {
+          timer = window.setInterval(function () {
+            if (document.hidden) return;
+            var now = (window.performance && performance.now ? performance.now() : Date.now());
+            pre.textContent = boltFrame((now - start) / 1000);
+          }, 100);
+        }
+        window.__sorcererStopBootSplash = function () {
+          if (timer !== null) {
+            window.clearInterval(timer);
+            timer = null;
+          }
+        };
+      })();
+    </script>
     <div id="root"></div>
     <script type="module" src="./src/main.tsx"></script>
   </body>

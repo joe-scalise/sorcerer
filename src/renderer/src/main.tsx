@@ -6,6 +6,7 @@ import { getThemeById, applyTheme } from './themes'
 import './styles/index.css'
 import { registerUpdatePreparation } from './prepareUpdate'
 import { loadFeatures } from './features'
+import { dismissBootSplash } from './utils/bootSplash'
 
 async function boot() {
   registerUpdatePreparation()
@@ -15,6 +16,7 @@ async function boot() {
     const params = new URLSearchParams(window.location.search)
     const token = params.get('token')
     if (!token) {
+      dismissBootSplash()
       document.getElementById('root')!.innerHTML =
         '<div style="padding:2rem;font-family:var(--font-sans, system-ui);color:var(--text-secondary);background:var(--bg-root);min-height:100vh">' +
         '<h2>Remote Access</h2>' +
@@ -28,6 +30,7 @@ async function boot() {
 
   // Popout windows get a minimal chrome-less view
   if (isPopout()) {
+    dismissBootSplash()
     const [{ PopoutApp }] = await Promise.all([import('./PopoutApp'), loadFeatures()])
     ReactDOM.createRoot(document.getElementById('root')!).render(
       <React.StrictMode>
@@ -45,6 +48,7 @@ async function boot() {
   ])
   applyTheme(getThemeById(themeId || 'default'))
 
+  dismissBootSplash()
   ReactDOM.createRoot(document.getElementById('root')!).render(
     <React.StrictMode>
       <App />
@@ -53,6 +57,7 @@ async function boot() {
 }
 
 void boot().catch((error) => {
+  dismissBootSplash()
   console.error('Sorcerer could not start:', error)
   const root = document.getElementById('root')!
   const message = document.createElement('p')

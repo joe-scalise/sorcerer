@@ -63,7 +63,7 @@ export class PopoutService {
               height: 36
             }
           }),
-      backgroundColor: '#060606',
+      backgroundColor: '#0f0e0c',
       webPreferences: {
         preload: this.preloadPath,
         contextIsolation: true,

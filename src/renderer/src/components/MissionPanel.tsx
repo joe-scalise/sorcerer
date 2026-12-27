@@ -88,7 +88,7 @@ export function MissionPanel({ agent }: { agent: Agent }) {
         {/* Run list sidebar */}
         <div className="mission-panel-runs">
           {loading && runs.length === 0 ? (
-            <div className="mission-panel-empty">Loading...</div>
+            <div className="mission-panel-empty" role="status">Loading…</div>
           ) : runs.length === 0 ? (
             <div className="mission-panel-empty">No runs yet</div>
           ) : (
