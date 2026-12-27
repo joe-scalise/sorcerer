@@ -14,9 +14,9 @@ import { getFeatureFlags } from './features'
 import { BrowserWindow } from 'electron'
 import { v4 as uuidv4 } from 'uuid'
 import path from 'path'
-import os from 'os'
 import fs from 'fs'
 import { DatabaseService } from './database-service'
+import { getSorcererDataDir } from './data-dir'
 import { PTYService } from './pty-service'
 import { persistTerminalLaunch } from './terminal-launch'
 import { clearProviderLaunchExclusions, collectProviderExcludeIds, ensureProviderTrust, snapshotProviderLaunchExclusions } from '../ipc/shared-handlers'
@@ -154,7 +154,7 @@ export class AgentOrchestrator {
     const agentId = agent.id as string
     const providerId = (agent.provider as string) || 'claude'
     const runner = requireProviderRunner(providerId)
-    const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+    const cwd = path.join(getSorcererDataDir(), 'agents', agentId)
     fs.mkdirSync(cwd, { recursive: true })
 
     const resolvedModel = await resolveLaunchModel(this.db, providerId, agent.model as string)
@@ -304,7 +304,7 @@ export class AgentOrchestrator {
       const providerId = (agent.provider as string) || 'claude'
       const backend = findProviderRunner(providerId)?.sessionBackend
       if (backend?.capture) {
-        const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+        const cwd = path.join(getSorcererDataDir(), 'agents', agentId)
         const capturedId = backend.capture({
           cwd,
           startedAt,

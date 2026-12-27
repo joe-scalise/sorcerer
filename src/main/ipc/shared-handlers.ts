@@ -13,6 +13,7 @@ import { getCodexRootThreadCwd, openReadableCodexStateDb, prepareCodexRootThread
 import { persistTerminalLaunch } from '../services/terminal-launch'
 import { PTYService } from '../services/pty-service'
 import { DatabaseService } from '../services/database-service'
+import { getSorcererDataDir } from '../services/data-dir'
 import { projectPathKey } from '../services/project-path'
 import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
@@ -1809,7 +1810,7 @@ export async function syncWorktrees(
   if (!project) throw new Error('Project not found')
 
   const repoName = path.basename(project.path as string)
-  const workspacesDir = path.join(os.homedir(), '.sorcerer', 'workspaces', repoName)
+  const workspacesDir = path.join(getSorcererDataDir(), 'workspaces', repoName)
   if (!fs.existsSync(workspacesDir)) return { created: 0, removed: 0 }
 
   // Get existing session worktree paths from DB
@@ -2817,7 +2818,7 @@ function writeAgentManifest(
   agentId: string,
   data: { name: string; description?: string; system_prompt?: string; mcp_config?: string; mission?: string; created_at?: number; provider?: string; model?: string }
 ): void {
-  const dir = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+  const dir = path.join(getSorcererDataDir(), 'agents', agentId)
   fs.mkdirSync(dir, { recursive: true })
   const manifest = {
     name: data.name,
@@ -2847,7 +2848,7 @@ export async function addAgent(
   requireProviderRunner(resolvedProvider)
   const resolvedModel = await resolveLaunchModel(db, resolvedProvider, data.model)
   // Create scratch directory for this agent
-  const cwd = path.join(os.homedir(), '.sorcerer', 'agents', id)
+  const cwd = path.join(getSorcererDataDir(), 'agents', id)
   fs.mkdirSync(cwd, { recursive: true })
   ensureProviderTrust(resolvedProvider, cwd)
   const agent = db.addAgent({
@@ -2901,7 +2902,7 @@ export function removeAgent(
   db.removeAgent(id)
   clearProviderLaunchExclusions(db, id)
   // Remove manifest immediately (not locked) so orphan scanner won't offer re-import
-  const agentDir = path.join(os.homedir(), '.sorcerer', 'agents', id)
+  const agentDir = path.join(getSorcererDataDir(), 'agents', id)
   const manifestPath = path.join(agentDir, 'agent.json')
   try { fs.unlinkSync(manifestPath) } catch { /* already gone */ }
   // Attempt full directory cleanup after PTY file handles are released
@@ -2921,7 +2922,7 @@ export function agentHasConversation(
   if (!agent) return false
   const provider = (agent.provider as string) || 'claude'
   if (isDeprecatedProvider(provider)) return false
-  const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+  const cwd = path.join(getSorcererDataDir(), 'agents', agentId)
   if (!fs.existsSync(cwd)) return false
   const backend = findProviderRunner(provider)?.sessionBackend
   if (backend) {
@@ -2962,7 +2963,7 @@ async function startAgentProcess(
 
   await pty.killSessionAndWait(agentId)
 
-  const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+  const cwd = path.join(getSorcererDataDir(), 'agents', agentId)
   fs.mkdirSync(cwd, { recursive: true })
 
   const resolvedModel = await resolveLaunchModel(db, provider, agent.model as string)
@@ -3050,7 +3051,7 @@ async function resumeAgentProcess(
 
   const provider = (agent.provider as string) || 'claude'
   const runner = requireProviderRunner(provider)
-  const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+  const cwd = path.join(getSorcererDataDir(), 'agents', agentId)
   const backend = runner.sessionBackend
   let capturedId: string | null = null
   let sessionPlan: ReturnType<NonNullable<typeof backend>['resume']> | undefined
@@ -3135,7 +3136,7 @@ async function restartAgentProcess(
 
   await pty.killSessionAndWait(agentId)
 
-  const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+  const cwd = path.join(getSorcererDataDir(), 'agents', agentId)
   fs.mkdirSync(cwd, { recursive: true })
 
   const resolvedModel = await resolveLaunchModel(db, provider, agent.model as string)
@@ -3218,7 +3219,7 @@ export async function createAgentQuickTerminal(
   const agent = db.getAgent(agentId)
   if (!agent) throw new Error('Agent not found')
 
-  const cwd = path.join(os.homedir(), '.sorcerer', 'agents', agentId)
+  const cwd = path.join(getSorcererDataDir(), 'agents', agentId)
   fs.mkdirSync(cwd, { recursive: true })
 
   const id = uuidv4()

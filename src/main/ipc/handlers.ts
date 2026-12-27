@@ -12,6 +12,7 @@ import fs from 'fs'
 import { simpleGit } from 'simple-git'
 import { PTYService } from '../services/pty-service'
 import { DatabaseService } from '../services/database-service'
+import { getSorcererDataDir } from '../services/data-dir'
 import { WorktreeService } from '../services/worktree-service'
 import { FileWatcherService } from '../services/file-watcher-service'
 import { persistTerminalLaunch } from '../services/terminal-launch'
@@ -245,7 +246,7 @@ export function registerIPC(
 
   ipcMain.handle('workspace:scan-orphan-agents', async () => {
     if (!getFeatureFlags(dbService).standaloneAgents) return []
-    const agentsRoot = path.join(os.homedir(), '.sorcerer', 'agents')
+    const agentsRoot = path.join(getSorcererDataDir(), 'agents')
 
     const knownAgents = dbService.listAgents()
     const knownIds = new Set(knownAgents.map((a: any) => a.id))
@@ -321,7 +322,7 @@ export function registerIPC(
 
   ipcMain.handle('workspace:delete-orphan-agent', (_event, dirName: string) => {
     requireStandaloneAgents(dbService)
-    const agentsRoot = path.join(os.homedir(), '.sorcerer', 'agents')
+    const agentsRoot = path.join(getSorcererDataDir(), 'agents')
     const dirPath = resolveDirectChildDir(agentsRoot, dirName)
     // Safety: only delete a direct, non-symlink child inside the agents root
     if (!dirPath || !fs.existsSync(dirPath) || fs.lstatSync(dirPath).isSymbolicLink()) return

@@ -10,6 +10,7 @@ import { promisify } from 'util'
 import { CodexLiveIdentityCapture } from './services/codex-live-identity'
 import { PTYService } from './services/pty-service'
 import { DatabaseService } from './services/database-service'
+import { getSorcererDataDir, hasCustomSorcererDataDir } from './services/data-dir'
 import { WorktreeService } from './services/worktree-service'
 import { FileWatcherService } from './services/file-watcher-service'
 import { PopoutService } from './services/popout-service'
@@ -46,12 +47,13 @@ async function restoreShellPath(): Promise<void> {
   } catch { /* keep existing PATH */ }
 }
 
-// All builds share ~/.sorcerer/sorcerer.db. Acquire Electron's process lock
-// against that data root before opening it, regardless of the UI profile.
-// An older Sorcerer version cannot participate in this lock; users must close
-// it before starting the updated app.
+// All instances sharing a data directory share its sorcerer.db. Acquire
+// Electron's process lock against that data root before opening it, regardless
+// of the UI profile. An older Sorcerer version cannot participate in this lock;
+// users must close it before starting the updated app.
+const dataDir = getSorcererDataDir()
 const uiDataPath = app.getPath('userData')
-const instanceLockPath = path.join(os.homedir(), '.sorcerer', 'instance-lock')
+const instanceLockPath = path.join(dataDir, 'instance-lock')
 fs.mkdirSync(instanceLockPath, { recursive: true })
 app.setPath('userData', instanceLockPath)
 const ownsDatabaseLock = app.requestSingleInstanceLock()
@@ -61,10 +63,13 @@ if (!ownsDatabaseLock) {
   app.quit()
 }
 
-// ── Dev mode isolation ───────────────────────────────────────
-// Use a separate user data directory in dev so the dev instance doesn't
-// collide with an installed Sorcerer (GPU cache locks, port conflicts, etc.)
-if (!app.isPackaged) {
+// ── Dev mode / custom data dir isolation ─────────────────────
+// When SORCERER_DATA_DIR is set, isolate Electron userData (localStorage,
+// caches, window state) inside that directory as well. Otherwise keep the
+// existing profile layout (separate -dev profile for unpackaged builds).
+if (hasCustomSorcererDataDir()) {
+  app.setPath('userData', path.join(dataDir, 'electron-data'))
+} else if (!app.isPackaged) {
   app.setPath('userData', path.join(app.getPath('userData'), '-dev'))
 }
 
@@ -407,7 +412,7 @@ async function createWindow(): Promise<void> {
           const provider = (agent.provider as string) || 'claude'
           const backend = findProviderRunner(provider)?.sessionBackend
           if (!agent.provider_session_id && backend?.capture) {
-            const agentDir = path.join(os.homedir(), '.sorcerer', 'agents', sessionId)
+            const agentDir = path.join(getSorcererDataDir(), 'agents', sessionId)
             const capturedId = backend.capture({
               cwd: agentDir,
               startedAt: (agent.last_run_at as number | null | undefined) ?? (agent.created_at as number | null | undefined) ?? null,
@@ -657,7 +662,7 @@ async function createWindow(): Promise<void> {
       }
 
       // ── Statusline: auto-configure + watch rate limits ────────
-      const sorcererDir = path.join(os.homedir(), '.sorcerer')
+      const sorcererDir = getSorcererDataDir()
       const statuslineScript = path.join(sorcererDir, 'statusline.cjs')
       try {
         const src = [
@@ -674,7 +679,7 @@ async function createWindow(): Promise<void> {
           '    if (d.cost) out.cost = d.cost;',
           '    out.model = (d.model && (d.model.display_name || d.model.id)) || "";',
           '    out.timestamp = Date.now();',
-          '    const dir = path.join(require("os").homedir(), ".sorcerer");',
+          `    const dir = ${JSON.stringify(sorcererDir)};`,
           '    fs.mkdirSync(dir, { recursive: true });',
           '    fs.writeFileSync(path.join(dir, "rate-limits.json"), JSON.stringify(out));',
           '  } catch {}',
@@ -684,14 +689,16 @@ async function createWindow(): Promise<void> {
         const existing = fs.existsSync(statuslineScript) ? fs.readFileSync(statuslineScript, 'utf8') : ''
         if (src !== existing) fs.writeFileSync(statuslineScript, src)
 
-        const claudeSettingsPath = path.join(os.homedir(), '.claude', 'settings.json')
-        if (fs.existsSync(claudeSettingsPath)) {
-          const settings = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'))
-          const expectedCmd = `node "${statuslineScript.replace(/\\/g, '/')}"`
-          if (!settings.statusLine || settings.statusLine.command !== expectedCmd) {
-            settings.statusLine = { type: 'command', command: expectedCmd }
-            fs.writeFileSync(claudeSettingsPath, JSON.stringify(settings, null, 2))
-            console.log('[statusline] Configured Claude Code to use Sorcerer statusline')
+        if (!hasCustomSorcererDataDir()) {
+          const claudeSettingsPath = path.join(os.homedir(), '.claude', 'settings.json')
+          if (fs.existsSync(claudeSettingsPath)) {
+            const settings = JSON.parse(fs.readFileSync(claudeSettingsPath, 'utf8'))
+            const expectedCmd = `node "${statuslineScript.replace(/\\/g, '/')}"`
+            if (!settings.statusLine || settings.statusLine.command !== expectedCmd) {
+              settings.statusLine = { type: 'command', command: expectedCmd }
+              fs.writeFileSync(claudeSettingsPath, JSON.stringify(settings, null, 2))
+              console.log('[statusline] Configured Claude Code to use Sorcerer statusline')
+            }
           }
         }
       } catch (err) {

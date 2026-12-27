@@ -1,8 +1,8 @@
 import { simpleGit, type SimpleGit } from 'simple-git'
 import { worktreeBranchName } from '../../shared/worktree-branch'
 import path from 'path'
-import os from 'os'
 import fs from 'fs'
+import { getSorcererDataDir } from './data-dir'
 
 interface SessionGitStatus {
   dirty: boolean
@@ -45,7 +45,7 @@ export class WorktreeService {
   private pendingGitStatuses = new Map<string, Promise<SessionGitStatus | null>>()
 
   constructor() {
-    this.workspacesRoot = path.join(os.homedir(), '.sorcerer', 'workspaces')
+    this.workspacesRoot = path.join(getSorcererDataDir(), 'workspaces')
     if (!fs.existsSync(this.workspacesRoot)) {
       fs.mkdirSync(this.workspacesRoot, { recursive: true })
     }

@@ -2,8 +2,8 @@ import initSqlJs, { Database as SqlJsDatabase } from 'sql.js'
 import { v4 as uuidv4 } from 'uuid'
 import { createHash } from 'node:crypto'
 import path from 'path'
-import os from 'os'
 import fs from 'fs'
+import { getSorcererDataDir } from './data-dir'
 import { projectPathKey } from './project-path'
 import { validateInboxInput, type InboxItem, type InboxCreateInput, type InboxUpdateInput } from '../../shared/inbox'
 import {
@@ -53,7 +53,7 @@ export class DatabaseService {
   private ready: Promise<void>
 
   constructor(options: { recoverOnStartup?: boolean } = {}) {
-    const dbDir = path.join(os.homedir(), '.sorcerer')
+    const dbDir = getSorcererDataDir()
     if (!fs.existsSync(dbDir)) {
       fs.mkdirSync(dbDir, { recursive: true })
     }
