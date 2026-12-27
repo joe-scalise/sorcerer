@@ -1,6 +1,6 @@
 {
   "name": "sorcerer",
-  "version": "1.15.3",
+  "version": "1.16.0",
   "description": "Multi-session desktop workbench for orchestrating AI coding agents in isolated Git worktrees.",
   "homepage": "https://sorcerer.sh",
   "repository": {
@@ -14,6 +14,7 @@
   "scripts": {
     "predev": "install-electron",
     "dev": "electron-vite dev",
+    "dev:isolated": "node scripts/dev-isolated.cjs",
     "typecheck": "tsc --noEmit",
     "lint": "npm run typecheck",
     "verify": "npm run typecheck && npm run build",
