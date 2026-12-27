@@ -9,7 +9,7 @@ import { useProjectStore } from '../stores/useProjectStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useUIStore, findLeaf, findLeafBySession } from '../stores/useUIStore'
 import { OrphanWorkspaceBanner } from './OrphanWorkspaceBanner'
-import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon, BalanceLayoutIcon, MaximizeIcon, MinimizeIcon, EyeIcon } from './icons'
+import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon, BalanceLayoutIcon, MaximizeIcon, MinimizeIcon, EyeIcon, EyeOffIcon } from './icons'
 import { canExpandPanel } from '../utils/expandPanelLayout'
 import { TerminalView } from './TerminalView'
 import { QuickNotesPanel, parseQuickNotesPanelId } from './QuickNotesPanel'
@@ -405,7 +405,7 @@ export function EmptyPanelPlaceholder({
 }
 
 function SplitNodeView({ node }: { node: SplitNode }) {
-  const { splitRoot, focusedPanelId, setFocusedPanel, closePanel, setSplitRatio, setPanelSession, splitRight, splitDown, expandPanel, balanceLayout, maximizedPanelId, toggleMaximizePanel, spotlightMode, toggleSpotlightMode } = useUIStore()
+  const { splitRoot, focusedPanelId, setFocusedPanel, closePanel, setSplitRatio, setPanelSession, splitRight, splitDown, expandPanel, balanceLayout, maximizedPanelId, toggleMaximizePanel, spotlightMode, spotlightIncludeSidebars, toggleSpotlightMode } = useUIStore()
   const { sessions, setActiveSession, deleteSession, createQuickTerminal, addLocalSession } = useSessionStore()
   const { agents: agentsList } = useAgentStore()
 
@@ -416,7 +416,9 @@ function SplitNodeView({ node }: { node: SplitNode }) {
     const agent = node.sessionId && !session && !isQuickNotes ? agentsList.find((a) => a.id === node.sessionId) : undefined
     const activeItem = session || agent
     const isFocused = focusedPanelId === node.id
+    const isMaximized = maximizedPanelId === node.id
     const isDimmedBySpotlight = spotlightMode && !!focusedPanelId && !isFocused
+    const showTurnOffSpotlight = spotlightMode && isFocused && ((!isMaximized && splitRoot?.type === 'split') || spotlightIncludeSidebars)
     const isEmpty = node.sessionId === null
 
     // Resolve quicknotes panel name
@@ -630,6 +632,34 @@ function SplitNodeView({ node }: { node: SplitNode }) {
             <PanelHeaderInfo session={session} agent={agent} />
           )}
           <div className="split-panel-actions">
+            {showTurnOffSpotlight && (
+              <button
+                type="button"
+                className="split-panel-action split-panel-action--mode"
+                title="Turn off Spotlight"
+                aria-label="Turn off Spotlight"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggleSpotlightMode()
+                }}
+              >
+                <EyeOffIcon />
+              </button>
+            )}
+            {isMaximized && (
+              <button
+                type="button"
+                className="split-panel-action split-panel-action--mode"
+                title="Restore"
+                aria-label="Restore"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  toggleMaximizePanel(node.id)
+                }}
+              >
+                <MinimizeIcon />
+              </button>
+            )}
             <PanelActionsMenu items={panelMenuItems} />
             <button className="split-panel-close" onClick={(e) => {
               e.stopPropagation()
@@ -688,7 +718,7 @@ export function MainContent() {
   const { sessions, activeSessionId, setActiveSession, deleteSession, createQuickTerminal, addLocalSession } = useSessionStore()
   const { projects } = useProjectStore()
   const { agents: agentsList } = useAgentStore()
-  const { splitRoot, splitRight, splitDown, focusedPanelId, maximizedPanelId, focusModeSessionId, exitFocusMode, spotlightMode, toggleSpotlightMode } = useUIStore()
+  const { splitRoot, splitRight, splitDown, focusedPanelId, maximizedPanelId, focusModeSessionId, exitFocusMode, spotlightMode, spotlightIncludeSidebars, toggleSpotlightMode } = useUIStore()
   const { particlesEnabled, particleIntensity, emptyAnimation } = useAnimationSettings()
   const [workspaceClosed, setWorkspaceClosed] = useState(false)
 
@@ -707,6 +737,7 @@ export function MainContent() {
   // Empty state = no split layout and no active item selected
   const showingEmptyState = !splitRoot && !activeSession && !activeAgent && !activeQuickNotes
   const showWorkspace = showingEmptyState && !workspaceClosed
+  const showSinglePanelSpotlightOff = spotlightMode && spotlightIncludeSidebars
   const activePanelMenuItems: PanelActionMenuItem[] = []
 
   if (activeQuickNotes && activeSessionId) {
@@ -863,6 +894,20 @@ export function MainContent() {
                 : `Notes: ${agentsList.find((a) => a.id === activeQuickNotes.parentId)?.name ?? 'Agent'}`}
             </span>
             <div className="split-panel-actions">
+              {showSinglePanelSpotlightOff && (
+                <button
+                  type="button"
+                  className="split-panel-action split-panel-action--mode"
+                  title="Turn off Spotlight"
+                  aria-label="Turn off Spotlight"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    toggleSpotlightMode()
+                  }}
+                >
+                  <EyeOffIcon />
+                </button>
+              )}
               <PanelActionsMenu items={activePanelMenuItems} />
               <button className="split-panel-close" onClick={() => {
                 useQuickNotesStore.getState().removeNotePanel(activeQuickNotes.parentId)
@@ -877,6 +922,20 @@ export function MainContent() {
           <div className="split-panel-titlebar">
             <PanelHeaderInfo session={activeSession} agent={activeAgent} />
             <div className="split-panel-actions">
+              {showSinglePanelSpotlightOff && (
+                <button
+                  type="button"
+                  className="split-panel-action split-panel-action--mode"
+                  title="Turn off Spotlight"
+                  aria-label="Turn off Spotlight"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    toggleSpotlightMode()
+                  }}
+                >
+                  <EyeOffIcon />
+                </button>
+              )}
               <PanelActionsMenu items={activePanelMenuItems} />
               <button className="split-panel-close" onClick={() => {
                 if (activeSession?.type === 'quick-terminal') {
