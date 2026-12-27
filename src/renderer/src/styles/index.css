@@ -3250,6 +3250,7 @@ button:focus-visible,
 }
 
 .split-panel {
+  position: relative;
   flex: 1;
   cursor: pointer;
   display: flex;
@@ -3313,6 +3314,73 @@ button:focus-visible,
   background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
+}
+
+.split-panel-titlebar--draggable {
+  cursor: grab;
+}
+
+.split-panel-titlebar--draggable:active {
+  cursor: grabbing;
+}
+
+.split-panel-titlebar--draggable .split-panel-actions button {
+  cursor: pointer;
+}
+
+.split-panel--drag-source {
+  opacity: 0.45;
+}
+
+.split-panel-drop-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+}
+
+.split-panel-drop-preview {
+  position: absolute;
+  pointer-events: none;
+  z-index: 21;
+  border: 1.5px solid var(--accent);
+  background: var(--accent-glow-strong);
+  border-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: inset 0.1s var(--ease-out);
+}
+
+.split-panel-drop-preview--left {
+  inset: 4px 50% 4px 4px;
+}
+
+.split-panel-drop-preview--right {
+  inset: 4px 4px 4px 50%;
+}
+
+.split-panel-drop-preview--top {
+  inset: 4px 4px 50% 4px;
+}
+
+.split-panel-drop-preview--bottom {
+  inset: 50% 4px 4px 4px;
+}
+
+.split-panel-drop-preview--center {
+  inset: 8px;
+}
+
+.split-panel-drop-preview-label {
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--accent);
+  color: var(--accent-contrast);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  box-shadow: 0 4px 12px var(--shadow-medium);
+  white-space: nowrap;
 }
 
 .split-panel-body {

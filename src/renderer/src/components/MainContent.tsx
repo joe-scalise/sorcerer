@@ -1,4 +1,4 @@
-import { useEffect, useState, type DragEventHandler } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type DragEventHandler } from 'react'
 import { SplitContainer } from './SplitContainer'
 import { getApi } from '../api/client'
 import { WorkspaceButton, WorkspaceOverview } from './WorkspaceOverview'
@@ -11,6 +11,8 @@ import { useUIStore, findLeaf, findLeafBySession } from '../stores/useUIStore'
 import { OrphanWorkspaceBanner } from './OrphanWorkspaceBanner'
 import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, SplitVerticalIcon, ExpandHorizontalIcon, ExpandVerticalIcon, BalanceLayoutIcon, MaximizeIcon, MinimizeIcon, EyeIcon, EyeOffIcon } from './icons'
 import { canExpandPanel } from '../utils/expandPanelLayout'
+import { getAvailableDropZones, type PanelDropZone } from '../utils/splitLayout'
+import { PANEL_DRAG_MIME, computePanelDropZone, getPanelDropZoneLabel } from '../utils/panelDragDrop'
 import { TerminalView } from './TerminalView'
 import { QuickNotesPanel, parseQuickNotesPanelId } from './QuickNotesPanel'
 import { useQuickNotesStore } from '../stores/useQuickNotesStore'
@@ -404,10 +406,27 @@ export function EmptyPanelPlaceholder({
   )
 }
 
+interface PanelDropTarget {
+  panelId: string
+  zone: PanelDropZone
+}
+
+interface PanelDragContextValue {
+  draggingPanelId: string | null
+  dropTarget: PanelDropTarget | null
+  startDrag: (panelId: string) => void
+  updateDropTarget: (panelId: string, zone: PanelDropZone | null) => void
+  clearDropTarget: (panelId: string) => void
+  endDrag: () => void
+}
+
+const PanelDragContext = createContext<PanelDragContextValue | null>(null)
+
 function SplitNodeView({ node }: { node: SplitNode }) {
-  const { splitRoot, focusedPanelId, setFocusedPanel, closePanel, setSplitRatio, setPanelSession, splitRight, splitDown, expandPanel, balanceLayout, maximizedPanelId, toggleMaximizePanel, spotlightMode, spotlightIncludeSidebars, toggleSpotlightMode } = useUIStore()
+  const { splitRoot, focusedPanelId, setFocusedPanel, closePanel, setSplitRatio, setPanelSession, splitRight, splitDown, expandPanel, movePanel, balanceLayout, maximizedPanelId, toggleMaximizePanel, spotlightMode, spotlightIncludeSidebars, toggleSpotlightMode } = useUIStore()
   const { sessions, setActiveSession, deleteSession, createQuickTerminal, addLocalSession } = useSessionStore()
   const { agents: agentsList } = useAgentStore()
+  const panelDrag = useContext(PanelDragContext)
 
   if (node.type === 'leaf') {
     const isQuickNotes = node.sessionId?.startsWith('quicknotes:') ?? false
@@ -417,7 +436,13 @@ function SplitNodeView({ node }: { node: SplitNode }) {
     const activeItem = session || agent
     const isFocused = focusedPanelId === node.id
     const isMaximized = maximizedPanelId === node.id
-    const isDimmedBySpotlight = spotlightMode && !!focusedPanelId && !isFocused
+    const draggingPanelId = panelDrag?.draggingPanelId ?? null
+    const dropTarget = panelDrag?.dropTarget ?? null
+    const canDragPanel = splitRoot?.type === 'split' && !maximizedPanelId
+    const isDragSource = draggingPanelId === node.id
+    const showDropShield = draggingPanelId !== null && draggingPanelId !== node.id
+    const activeDropZone = dropTarget?.panelId === node.id ? dropTarget.zone : null
+    const isDimmedBySpotlight = spotlightMode && !!focusedPanelId && !isFocused && !draggingPanelId
     const showTurnOffSpotlight = spotlightMode && isFocused && ((!isMaximized && splitRoot?.type === 'split') || spotlightIncludeSidebars)
     const isEmpty = node.sessionId === null
 
@@ -453,6 +478,57 @@ function SplitNodeView({ node }: { node: SplitNode }) {
           setActiveSession(data.id)
         }
       } catch { /* ignore bad data */ }
+    }
+
+    const handlePanelDragStart: DragEventHandler<HTMLDivElement> = (e) => {
+      if (!canDragPanel) {
+        e.preventDefault()
+        return
+      }
+      const target = e.target instanceof Element ? e.target : (e.target as Node | null)?.parentElement
+      if (target?.closest('.split-panel-actions, button')) {
+        e.preventDefault()
+        return
+      }
+      e.dataTransfer.effectAllowed = 'move'
+      e.dataTransfer.setData(PANEL_DRAG_MIME, node.id)
+      panelDrag?.startDrag(node.id)
+    }
+
+    const handlePanelDragEnd: DragEventHandler<HTMLDivElement> = () => {
+      panelDrag?.endDrag()
+    }
+
+    const handleShieldDragOver: DragEventHandler<HTMLDivElement> = (e) => {
+      e.preventDefault()
+      e.dataTransfer.dropEffect = 'move'
+      const sourceId = draggingPanelId || e.dataTransfer.getData(PANEL_DRAG_MIME)
+      const allowedZones = splitRoot && sourceId
+        ? getAvailableDropZones(splitRoot, sourceId, node.id)
+        : undefined
+      const zone = computePanelDropZone(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY, allowedZones)
+      panelDrag?.updateDropTarget(node.id, zone)
+    }
+
+    const handleShieldDragLeave: DragEventHandler<HTMLDivElement> = (e) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+        panelDrag?.clearDropTarget(node.id)
+      }
+    }
+
+    const handleShieldDrop: DragEventHandler<HTMLDivElement> = (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      const sourceId = draggingPanelId || e.dataTransfer.getData(PANEL_DRAG_MIME)
+      const allowedZones = splitRoot && sourceId
+        ? getAvailableDropZones(splitRoot, sourceId, node.id)
+        : undefined
+      const zone = computePanelDropZone(e.currentTarget.getBoundingClientRect(), e.clientX, e.clientY, allowedZones)
+        ?? (dropTarget?.panelId === node.id ? dropTarget.zone : null)
+      if (sourceId && zone && sourceId !== node.id) {
+        movePanel(sourceId, node.id, zone)
+      }
+      panelDrag?.endDrag()
     }
 
     // Helper to open quick notes split panel
@@ -622,10 +698,15 @@ function SplitNodeView({ node }: { node: SplitNode }) {
 
     return (
       <div
-        className={`split-panel ${isFocused ? 'split-panel--focused' : ''} ${isDimmedBySpotlight ? 'split-panel--spotlight-dimmed' : ''}`}
+        className={`split-panel ${isFocused ? 'split-panel--focused' : ''} ${isDimmedBySpotlight ? 'split-panel--spotlight-dimmed' : ''} ${isDragSource ? 'split-panel--drag-source' : ''}`}
         onClick={handleClick}
       >
-        <div className="split-panel-titlebar">
+        <div
+          className={`split-panel-titlebar${canDragPanel ? ' split-panel-titlebar--draggable' : ''}`}
+          draggable={canDragPanel}
+          onDragStart={handlePanelDragStart}
+          onDragEnd={handlePanelDragEnd}
+        >
           {isQuickNotes ? (
             <span className="split-panel-name">{quickNotesName}</span>
           ) : (
@@ -702,6 +783,25 @@ function SplitNodeView({ node }: { node: SplitNode }) {
             </div>
           )}
         </div>
+        {showDropShield && (
+          <div
+            className="split-panel-drop-shield"
+            data-drop-panel={node.id}
+            onDragOver={handleShieldDragOver}
+            onDragLeave={handleShieldDragLeave}
+            onDrop={handleShieldDrop}
+          />
+        )}
+        {activeDropZone && (
+          <div
+            className={`split-panel-drop-preview split-panel-drop-preview--${activeDropZone}`}
+            aria-hidden="true"
+          >
+            <span className="split-panel-drop-preview-label">
+              {getPanelDropZoneLabel(activeDropZone)}
+            </span>
+          </div>
+        )}
       </div>
     )
   }
@@ -721,6 +821,50 @@ export function MainContent() {
   const { splitRoot, splitRight, splitDown, focusedPanelId, maximizedPanelId, focusModeSessionId, exitFocusMode, spotlightMode, spotlightIncludeSidebars, toggleSpotlightMode } = useUIStore()
   const { particlesEnabled, particleIntensity, emptyAnimation } = useAnimationSettings()
   const [workspaceClosed, setWorkspaceClosed] = useState(false)
+  const [draggingPanelId, setDraggingPanelId] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<PanelDropTarget | null>(null)
+
+  const startDrag = useCallback((panelId: string) => {
+    setDraggingPanelId(panelId)
+    setDropTarget(null)
+  }, [])
+
+  const updateDropTarget = useCallback((panelId: string, zone: PanelDropZone | null) => {
+    setDropTarget((current) => {
+      if (!zone) return current?.panelId === panelId ? null : current
+      if (current?.panelId === panelId && current.zone === zone) return current
+      return { panelId, zone }
+    })
+  }, [])
+
+  const clearDropTarget = useCallback((panelId: string) => {
+    setDropTarget((current) => (current?.panelId === panelId ? null : current))
+  }, [])
+
+  const endDrag = useCallback(() => {
+    setDraggingPanelId(null)
+    setDropTarget(null)
+  }, [])
+
+  useEffect(() => {
+    if (!draggingPanelId) return
+    const handleWindowDragEnd = () => endDrag()
+    window.addEventListener('dragend', handleWindowDragEnd)
+    window.addEventListener('drop', handleWindowDragEnd)
+    return () => {
+      window.removeEventListener('dragend', handleWindowDragEnd)
+      window.removeEventListener('drop', handleWindowDragEnd)
+    }
+  }, [draggingPanelId, endDrag])
+
+  const panelDragContextValue = useMemo<PanelDragContextValue>(() => ({
+    draggingPanelId,
+    dropTarget,
+    startDrag,
+    updateDropTarget,
+    clearDropTarget,
+    endDrag
+  }), [draggingPanelId, dropTarget, startDrag, updateDropTarget, clearDropTarget, endDrag])
 
   const activeSession = sessions.find((s) => s.id === activeSessionId)
   const viewedPanel = maximizedPanelId || focusedPanelId
@@ -884,7 +1028,9 @@ export function MainContent() {
           <SplitNodeView node={findLeaf(splitRoot, maximizedPanelId)!} />
         </div>
       ) : splitRoot ? (
-        <SplitNodeView node={splitRoot} />
+        <PanelDragContext.Provider value={panelDragContextValue}>
+          <SplitNodeView node={splitRoot} />
+        </PanelDragContext.Provider>
       ) : activeQuickNotes && activeSessionId ? (
         <div className="split-panel split-panel--focused">
           <div className="split-panel-titlebar">

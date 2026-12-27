@@ -3,7 +3,7 @@ import { persist } from 'zustand/middleware'
 import { useSessionStore } from './useSessionStore'
 import type { SplitNode, SplitLeaf, SplitBranch } from '../types'
 import { expandPanelLayout, type PanelExpansionDirection } from '../utils/expandPanelLayout'
-import { balanceLayout, insertSplit, pruneLayout, resizeSplit } from '../utils/splitLayout'
+import { balanceLayout, insertSplit, movePanel, pruneLayout, resizeSplit, type PanelDropZone } from '../utils/splitLayout'
 
 type DialogType =
   | 'new-session'
@@ -112,6 +112,7 @@ interface UIState {
   splitRight: (sessionId: string) => void
   splitDown: (sessionId: string) => void
   expandPanel: (panelId: string, direction: PanelExpansionDirection) => void
+  movePanel: (sourcePanelId: string, targetPanelId: string, zone: PanelDropZone) => void
   closePanel: (panelId: string) => void
   closeSplit: () => void
   setSplitRatio: (nodeId: string, ratio: number | null) => void
@@ -466,6 +467,20 @@ export const useUIStore = create<UIState>()(
         const expanded = expandPanelLayout(state.splitRoot, panelId, direction)
         if (expanded === state.splitRoot) return
         set({ splitRoot: expanded, focusedPanelId: panelId, maximizedPanelId: null })
+      },
+
+      movePanel: (sourcePanelId, targetPanelId, zone) => {
+        const state = get()
+        if (!state.splitRoot) return
+        syncSplitIdCounter(state.splitRoot)
+        const sourceLeaf = findLeaf(state.splitRoot, sourcePanelId)
+        if (!sourceLeaf) return
+        const next = movePanel(state.splitRoot, sourcePanelId, targetPanelId, zone, nextSplitId())
+        if (next === state.splitRoot) return
+        set({ splitRoot: next, focusedPanelId: sourcePanelId, maximizedPanelId: null })
+        if (sourceLeaf.sessionId !== null) {
+          useSessionStore.getState().setActiveSession(sourceLeaf.sessionId)
+        }
       },
 
       closePanel: (panelId) => {

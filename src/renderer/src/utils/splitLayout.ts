@@ -1,5 +1,7 @@
 import type { SplitBranch, SplitLeaf, SplitNode } from '../types'
 
+export type PanelDropZone = 'center' | 'left' | 'right' | 'top' | 'bottom'
+
 type Direction = SplitBranch['direction']
 type Divider = { id: string; index: number; position: number; manual: boolean }
 
@@ -91,16 +93,122 @@ function editLayout(
   return distribute(result, reset ? null : node)
 }
 
+function findLeafNode(node: SplitNode, leafId: string): SplitLeaf | null {
+  if (node.type === 'leaf') return node.id === leafId ? node : null
+  return findLeafNode(node.children[0], leafId) ?? findLeafNode(node.children[1], leafId)
+}
+
+function areDirectOrderedSiblings(
+  node: SplitNode,
+  firstId: string,
+  secondId: string,
+  direction: Direction
+): boolean {
+  if (node.type === 'leaf') return false
+  if (
+    node.direction === direction &&
+    node.children[0].type === 'leaf' &&
+    node.children[1].type === 'leaf' &&
+    node.children[0].id === firstId &&
+    node.children[1].id === secondId
+  ) {
+    return true
+  }
+  return (
+    areDirectOrderedSiblings(node.children[0], firstId, secondId, direction) ||
+    areDirectOrderedSiblings(node.children[1], firstId, secondId, direction)
+  )
+}
+
 export function insertSplit(
   root: SplitNode,
   leafId: string,
   direction: Direction,
   newLeaf: SplitLeaf,
-  branchId: string
+  branchId: string,
+  position: 'before' | 'after' = 'after'
 ): SplitNode {
   return editLayout(root, leaf => leaf.id !== leafId ? leaf : {
-    type: 'split', id: branchId, direction, ratio: 0.5, children: [leaf, newLeaf]
+    type: 'split',
+    id: branchId,
+    direction,
+    ratio: 0.5,
+    children: position === 'before' ? [newLeaf, leaf] : [leaf, newLeaf]
   })!
+}
+
+export function swapPanels(root: SplitNode, sourceId: string, targetId: string): SplitNode {
+  if (sourceId === targetId) return root
+  const sourceLeaf = findLeafNode(root, sourceId)
+  const targetLeaf = findLeafNode(root, targetId)
+  if (!sourceLeaf || !targetLeaf) return root
+  const replace = (node: SplitNode): SplitNode => {
+    if (node.type === 'leaf') {
+      if (node.id === sourceId) return targetLeaf
+      if (node.id === targetId) return sourceLeaf
+      return node
+    }
+    const left = replace(node.children[0])
+    const right = replace(node.children[1])
+    if (left === node.children[0] && right === node.children[1]) return node
+    return { ...node, children: [left, right] }
+  }
+  return replace(root)
+}
+
+export function getDirectSiblingDirection(
+  root: SplitNode,
+  sourceId: string,
+  targetId: string
+): SplitBranch['direction'] | null {
+  if (root.type === 'leaf' || sourceId === targetId) return null
+  const [left, right] = root.children
+  if (left.type === 'leaf' && right.type === 'leaf') {
+    const isPair =
+      (left.id === sourceId && right.id === targetId) ||
+      (left.id === targetId && right.id === sourceId)
+    if (isPair) return root.direction
+  }
+  return (
+    getDirectSiblingDirection(left, sourceId, targetId) ??
+    getDirectSiblingDirection(right, sourceId, targetId)
+  )
+}
+
+export function getAvailableDropZones(
+  root: SplitNode,
+  sourceId: string,
+  targetId: string
+): PanelDropZone[] {
+  if (sourceId === targetId) return []
+  const siblingDirection = getDirectSiblingDirection(root, sourceId, targetId)
+  if (siblingDirection === 'horizontal') return ['top', 'bottom', 'center']
+  if (siblingDirection === 'vertical') return ['left', 'right', 'center']
+  return ['left', 'right', 'top', 'bottom', 'center']
+}
+
+export function movePanel(
+  root: SplitNode,
+  sourceId: string,
+  targetId: string,
+  zone: PanelDropZone,
+  branchId: string
+): SplitNode {
+  if (sourceId === targetId) return root
+  const sourceLeaf = findLeafNode(root, sourceId)
+  const targetLeaf = findLeafNode(root, targetId)
+  if (!sourceLeaf || !targetLeaf) return root
+  if (zone === 'center') return swapPanels(root, sourceId, targetId)
+
+  const direction: Direction = zone === 'left' || zone === 'right' ? 'horizontal' : 'vertical'
+  const position: 'before' | 'after' = zone === 'left' || zone === 'top' ? 'before' : 'after'
+  const firstId = position === 'before' ? sourceId : targetId
+  const secondId = position === 'before' ? targetId : sourceId
+  if (areDirectOrderedSiblings(root, firstId, secondId, direction)) return root
+
+  const pruned = pruneLayout(root, (leaf) => leaf.id !== sourceId)
+  if (!pruned) return root
+  return insertSplit(pruned, targetId, direction, sourceLeaf, branchId, position)
 }
 
 export function pruneLayout(root: SplitNode, keep: (leaf: SplitLeaf) => boolean): SplitNode | null {

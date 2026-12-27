@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SplitBranch, SplitLeaf, SplitNode } from '../../types'
-import { balanceLayout, insertSplit, pruneLayout, resizeSplit } from '../splitLayout'
+import { balanceLayout, getAvailableDropZones, getDirectSiblingDirection, insertSplit, movePanel, pruneLayout, resizeSplit, swapPanels } from '../splitLayout'
 import { restoreSplitLayout } from '../restoreSplitLayout'
 
 const leaf = (id: string, sessionId: string | null = id): SplitLeaf => ({ type: 'leaf', id, sessionId })
@@ -115,5 +115,224 @@ describe('balancing existing layouts', () => {
     ] }] })
     expectShares(balanceLayout(pruneLayout(root, panel => panel.id !== 'd')!), [0.5, 0.25, 0.25])
     expect(balanceLayout(a)).toBe(a)
+  })
+})
+
+describe('drag-and-drop panel rearrangement', () => {
+  it('supports insertSplit with before positioning', () => {
+    const root = insertSplit(leaf('a'), 'a', 'horizontal', leaf('b'), 'ba', 'before')
+    expect(root).toEqual({
+      type: 'split',
+      id: 'ba',
+      direction: 'horizontal',
+      ratio: 0.5,
+      children: [leaf('b'), leaf('a')]
+    })
+  })
+
+  it('swaps panels in place while preserving branch ids, directions, ratios, and manual flags', () => {
+    const root: SplitBranch = {
+      type: 'split',
+      id: 'outer',
+      direction: 'horizontal',
+      ratio: 0.65,
+      manual: true,
+      children: [
+        leaf('a', 'sess-a'),
+        {
+          type: 'split',
+          id: 'inner',
+          direction: 'vertical',
+          ratio: 0.35,
+          manual: true,
+          children: [leaf('b', 'sess-b'), leaf('c', null)]
+        }
+      ]
+    }
+    const swapped = swapPanels(root, 'a', 'c')
+    expect(swapped).toEqual({
+      type: 'split',
+      id: 'outer',
+      direction: 'horizontal',
+      ratio: 0.65,
+      manual: true,
+      children: [
+        leaf('c', null),
+        {
+          type: 'split',
+          id: 'inner',
+          direction: 'vertical',
+          ratio: 0.35,
+          manual: true,
+          children: [leaf('b', 'sess-b'), leaf('a', 'sess-a')]
+        }
+      ]
+    })
+    expect(swapPanels(root, 'a', 'a')).toBe(root)
+    expect(swapPanels(root, 'a', 'missing')).toBe(root)
+    expect(swapPanels(root, 'missing', 'a')).toBe(root)
+  })
+
+  it('reshapes a 2-panel horizontal layout into all 5 zones', () => {
+    const root = branch('ab', leaf('a', 'sess-a'), leaf('b', 'sess-b'), 0.65)
+    root.manual = true
+
+    // Center swap preserves ratio and manual flag
+    expect(movePanel(root, 'b', 'a', 'center', 'new')).toEqual({
+      type: 'split',
+      id: 'ab',
+      direction: 'horizontal',
+      ratio: 0.65,
+      manual: true,
+      children: [leaf('b', 'sess-b'), leaf('a', 'sess-a')]
+    })
+
+    // Left / right edge moves reorder horizontally when needed
+    expect(movePanel(root, 'b', 'a', 'left', 'ba')).toEqual({
+      type: 'split',
+      id: 'ba',
+      direction: 'horizontal',
+      ratio: 0.5,
+      children: [leaf('b', 'sess-b'), leaf('a', 'sess-a')]
+    })
+    expect(movePanel(root, 'a', 'b', 'right', 'ba')).toEqual({
+      type: 'split',
+      id: 'ba',
+      direction: 'horizontal',
+      ratio: 0.5,
+      children: [leaf('b', 'sess-b'), leaf('a', 'sess-a')]
+    })
+
+    // Top / bottom reshape horizontal -> vertical
+    expect(movePanel(root, 'b', 'a', 'top', 'ba')).toEqual({
+      type: 'split',
+      id: 'ba',
+      direction: 'vertical',
+      ratio: 0.5,
+      children: [leaf('b', 'sess-b'), leaf('a', 'sess-a')]
+    })
+    expect(movePanel(root, 'b', 'a', 'bottom', 'ab-v')).toEqual({
+      type: 'split',
+      id: 'ab-v',
+      direction: 'vertical',
+      ratio: 0.5,
+      children: [leaf('a', 'sess-a'), leaf('b', 'sess-b')]
+    })
+  })
+
+  it('returns the original tree for self moves, unknown ids, and already-positioned direct siblings', () => {
+    const horiz: SplitBranch = {
+      type: 'split',
+      id: 'h',
+      direction: 'horizontal',
+      ratio: 0.68,
+      manual: true,
+      children: [leaf('a'), leaf('b')]
+    }
+    expect(movePanel(horiz, 'a', 'a', 'left', 'x')).toBe(horiz)
+    expect(movePanel(horiz, 'a', 'missing', 'top', 'x')).toBe(horiz)
+    expect(movePanel(horiz, 'missing', 'a', 'top', 'x')).toBe(horiz)
+    // Already [a, b] horizontally
+    expect(movePanel(horiz, 'a', 'b', 'left', 'x')).toBe(horiz)
+    expect(movePanel(horiz, 'b', 'a', 'right', 'x')).toBe(horiz)
+
+    const vert: SplitBranch = {
+      type: 'split',
+      id: 'v',
+      direction: 'vertical',
+      ratio: 0.32,
+      manual: true,
+      children: [leaf('a'), leaf('b')]
+    }
+    // Already [a, b] vertically
+    expect(movePanel(vert, 'a', 'b', 'top', 'x')).toBe(vert)
+    expect(movePanel(vert, 'b', 'a', 'bottom', 'x')).toBe(vert)
+  })
+
+  it('rearranges a 3-panel nested layout cleanly across zones', () => {
+    const nested: SplitBranch = {
+      type: 'split',
+      id: 'outer',
+      direction: 'horizontal',
+      ratio: 0.5,
+      children: [
+        leaf('a', 'sess-a'),
+        {
+          type: 'split',
+          id: 'inner',
+          direction: 'vertical',
+          ratio: 0.5,
+          children: [leaf('b', 'sess-b'), leaf('c', 'sess-c')]
+        }
+      ]
+    }
+
+    // Move c to top of a -> V(c, a) on the left, b alone on the right
+    const movedTop = movePanel(nested, 'c', 'a', 'top', 'ca')
+    expect(movedTop).toEqual({
+      type: 'split',
+      id: 'outer',
+      direction: 'horizontal',
+      ratio: 0.5,
+      children: [
+        {
+          type: 'split',
+          id: 'ca',
+          direction: 'vertical',
+          ratio: 0.5,
+          children: [leaf('c', 'sess-c'), leaf('a', 'sess-a')]
+        },
+        leaf('b', 'sess-b')
+      ]
+    })
+
+    // Move a to bottom of c -> collapses outer, leaves V(b, V(c, a)) balanced to 1/3 each
+    const movedBottom = movePanel(nested, 'a', 'c', 'bottom', 'ca')
+    expectShares(movedBottom, [1 / 3, 1 / 3, 1 / 3])
+    expect(movedBottom).toMatchObject({
+      type: 'split',
+      direction: 'vertical',
+      children: [
+        leaf('b', 'sess-b'),
+        {
+          type: 'split',
+          id: 'ca',
+          direction: 'vertical',
+          children: [leaf('c', 'sess-c'), leaf('a', 'sess-a')]
+        }
+      ]
+    })
+  })
+
+  it('reports direct sibling direction and available drop zones accurately', () => {
+    const horiz = branch('h', leaf('a'), leaf('b'))
+    expect(getDirectSiblingDirection(horiz, 'a', 'b')).toBe('horizontal')
+    expect(getDirectSiblingDirection(horiz, 'b', 'a')).toBe('horizontal')
+    expect(getDirectSiblingDirection(horiz, 'a', 'a')).toBeNull()
+    expect(getAvailableDropZones(horiz, 'a', 'b')).toEqual(['top', 'bottom', 'center'])
+    expect(getAvailableDropZones(horiz, 'a', 'a')).toEqual([])
+
+    const vert: SplitBranch = {
+      type: 'split',
+      id: 'v',
+      direction: 'vertical',
+      ratio: 0.5,
+      children: [leaf('a'), leaf('b')]
+    }
+    expect(getDirectSiblingDirection(vert, 'a', 'b')).toBe('vertical')
+    expect(getAvailableDropZones(vert, 'a', 'b')).toEqual(['left', 'right', 'center'])
+
+    // 3-panel [[A | B] / C]: A & B are direct horizontal siblings; A & C are not siblings
+    const nested: SplitBranch = {
+      type: 'split',
+      id: 'outer',
+      direction: 'vertical',
+      ratio: 0.5,
+      children: [branch('top', leaf('a'), leaf('b')), leaf('c')]
+    }
+    expect(getDirectSiblingDirection(nested, 'a', 'b')).toBe('horizontal')
+    expect(getDirectSiblingDirection(nested, 'a', 'c')).toBeNull()
+    expect(getAvailableDropZones(nested, 'a', 'b')).toEqual(['top', 'bottom', 'center'])
+    expect(getAvailableDropZones(nested, 'a', 'c')).toEqual(['left', 'right', 'top', 'bottom', 'center'])
   })
 })
