@@ -3278,13 +3278,28 @@ button:focus-visible,
 }
 
 .split-panel--spotlight-dimmed {
-  filter: blur(1.6px) saturate(0.72);
+  filter: blur(var(--spotlight-blur, 1.6px)) saturate(0.72);
   opacity: 0.34;
   transition: filter 0.18s var(--ease-out), opacity 0.18s var(--ease-out);
 }
 
 .split-panel--spotlight-dimmed:hover {
   opacity: 0.48;
+}
+
+.app-shell--spotlight-sidebars > .sidebar,
+.app-shell--spotlight-sidebars > .inbox-panel {
+  filter: blur(var(--spotlight-blur, 1.6px)) saturate(0.72);
+  opacity: 0.34;
+  transition: filter 0.18s var(--ease-out), opacity 0.18s var(--ease-out);
+}
+
+.app-shell--spotlight-sidebars > .sidebar:hover,
+.app-shell--spotlight-sidebars > .sidebar:focus-within,
+.app-shell--spotlight-sidebars > .inbox-panel:hover,
+.app-shell--spotlight-sidebars > .inbox-panel:focus-within {
+  filter: none;
+  opacity: 1;
 }
 
 .split-panel-titlebar {

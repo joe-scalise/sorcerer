@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback, useRef, type CSSProperties } from 'react'
 import { getApi } from './api/client'
 import { Sidebar } from './components/Sidebar'
 import { RightCompanionPanel } from './components/RightCompanionPanel'
@@ -27,7 +27,7 @@ import { useWorkspaceRestore } from './hooks/useWorkspaceRestore'
 import { useTeamStore } from './stores/useTeamStore'
 import { useQuickNotesStore } from './stores/useQuickNotesStore'
 import { useToastStore } from './stores/useToastStore'
-import { useUIStore } from './stores/useUIStore'
+import { clampSpotlightBlur, useUIStore } from './stores/useUIStore'
 import { useRightPanelStore } from './stores/useRightPanelStore'
 
 export function App() {
@@ -36,6 +36,12 @@ export function App() {
   const workspace = useWorkspaceRestore()
   const closeBriefing = useCallback(() => setBriefingOpen(false), [])
   const activeDialog = useUIStore((s) => s.activeDialog)
+  const spotlightMode = useUIStore((s) => s.spotlightMode)
+  const spotlightBlur = useUIStore((s) => s.spotlightBlur)
+  const spotlightIncludeSidebars = useUIStore((s) => s.spotlightIncludeSidebars)
+  const splitRoot = useUIStore((s) => s.splitRoot)
+  const activeSessionId = useSessionStore((s) => s.activeSessionId)
+  const dimSidebars = spotlightMode && spotlightIncludeSidebars && !activeDialog && Boolean(splitRoot || activeSessionId)
   const briefingConfigRef = useRef({ autoIdle: false, idleMinutes: 15, provider: 'anthropic' })
   const needsResumeRefresh = useSessionStore((s) => s.sessions.some((session) =>
     session.type !== 'quick-terminal' &&
@@ -323,7 +329,10 @@ export function App() {
   }, [])
 
   return (
-    <div className="app-shell">
+    <div
+      className={dimSidebars ? 'app-shell app-shell--spotlight-sidebars' : 'app-shell'}
+      style={{ '--spotlight-blur': `${clampSpotlightBlur(spotlightBlur)}px` } as CSSProperties}
+    >
       <Sidebar />
       {workspace.status === 'ready' ? <MainContent /> : (
         <main className="main-content">

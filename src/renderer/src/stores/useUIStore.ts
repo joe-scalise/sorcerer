@@ -42,6 +42,15 @@ export function clampSidebarWidth(width: number, max = SIDEBAR_MAX): number {
 }
 export const AGENT_PANE_MIN = 120
 export const AGENT_PANE_DEFAULT = 240
+export const SPOTLIGHT_BLUR_DEFAULT = 1.6
+export const SPOTLIGHT_BLUR_MIN = 0
+export const SPOTLIGHT_BLUR_MAX = 6
+
+export function clampSpotlightBlur(value: number): number {
+  if (!Number.isFinite(value)) return SPOTLIGHT_BLUR_DEFAULT
+  const clamped = Math.max(SPOTLIGHT_BLUR_MIN, Math.min(SPOTLIGHT_BLUR_MAX, value))
+  return Math.round(clamped * 10) / 10
+}
 
 interface UIState {
   workspaceTarget: { groupId?: string } | null
@@ -98,6 +107,8 @@ interface UIState {
   maximizedPanelId: string | null
   focusModeSessionId: string | null
   spotlightMode: boolean
+  spotlightBlur: number
+  spotlightIncludeSidebars: boolean
   splitRight: (sessionId: string) => void
   splitDown: (sessionId: string) => void
   expandPanel: (panelId: string, direction: PanelExpansionDirection) => void
@@ -111,6 +122,8 @@ interface UIState {
   unmaximizePanel: () => void
   toggleSpotlightMode: () => void
   setSpotlightMode: (enabled: boolean) => void
+  setSpotlightBlur: (blur: number) => void
+  setSpotlightIncludeSidebars: (enabled: boolean) => void
   enterFocusMode: (sessionId: string) => void
   exitFocusMode: () => void
 
@@ -236,6 +249,9 @@ const setStorage = {
     const parsed = JSON.parse(raw)
     if (parsed.state) {
       parsed.state.sidebarWidth = clampSidebarWidth(parsed.state.sidebarWidth)
+      if (parsed.state.spotlightBlur !== undefined) {
+        parsed.state.spotlightBlur = clampSpotlightBlur(parsed.state.spotlightBlur)
+      }
       if (Array.isArray(parsed.state.expandedProjects)) {
         const s = new Set<string>()
         for (const v of parsed.state.expandedProjects) s.add(v)
@@ -432,7 +448,9 @@ export const useUIStore = create<UIState>()(
       focusedPanelId: null,
       maximizedPanelId: null,
       focusModeSessionId: null,
-      spotlightMode: false,
+      spotlightMode: true,
+      spotlightBlur: SPOTLIGHT_BLUR_DEFAULT,
+      spotlightIncludeSidebars: false,
 
       splitRight: (sessionId) => set(state => splitPanel(state, 'horizontal', sessionId)),
       splitDown: (sessionId) => set(state => splitPanel(state, 'vertical', sessionId)),
@@ -499,6 +517,8 @@ export const useUIStore = create<UIState>()(
       unmaximizePanel: () => set({ maximizedPanelId: null }),
       toggleSpotlightMode: () => set((state) => ({ spotlightMode: !state.spotlightMode })),
       setSpotlightMode: (enabled) => set({ spotlightMode: enabled }),
+      setSpotlightBlur: (blur) => set({ spotlightBlur: clampSpotlightBlur(blur) }),
+      setSpotlightIncludeSidebars: (enabled) => set({ spotlightIncludeSidebars: enabled }),
       enterFocusMode: (sessionId) => set({ focusModeSessionId: sessionId, maximizedPanelId: null }),
       exitFocusMode: () => set({ focusModeSessionId: null }),
 
@@ -537,7 +557,19 @@ export const useUIStore = create<UIState>()(
     }),
     {
       name: 'sorcerer-ui-store',
+      version: 1,
       storage: setStorage,
+      migrate: (persistedState, version) => {
+        const state = (persistedState && typeof persistedState === 'object')
+          ? { ...(persistedState as Record<string, unknown>) }
+          : {}
+        if (version < 1) {
+          state.spotlightMode = true
+          state.spotlightBlur = SPOTLIGHT_BLUR_DEFAULT
+          state.spotlightIncludeSidebars = false
+        }
+        return state as unknown as UIState
+      },
       partialize: (state) => ({
         hasProjectLayout: state.hasProjectLayout,
         expandedProjects: state.expandedProjects,
@@ -554,6 +586,8 @@ export const useUIStore = create<UIState>()(
         focusedPanelId: state.focusedPanelId,
         maximizedPanelId: state.maximizedPanelId,
         spotlightMode: state.spotlightMode,
+        spotlightBlur: state.spotlightBlur,
+        spotlightIncludeSidebars: state.spotlightIncludeSidebars,
         poppedOutSessionIds: state.poppedOutSessionIds
       })
     }

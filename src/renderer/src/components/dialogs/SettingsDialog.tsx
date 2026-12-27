@@ -3,7 +3,11 @@ import React, { useState, useRef, useEffect } from 'react'
 import QRCode from 'qrcode'
 import type { PairedDevice, RemotePairingCode } from '../../../../preload'
 import { getApi, isElectron } from '../../api/client'
-import { useUIStore } from '../../stores/useUIStore'
+import {
+  SPOTLIGHT_BLUR_MAX,
+  SPOTLIGHT_BLUR_MIN,
+  useUIStore
+} from '../../stores/useUIStore'
 import { useToastStore } from '../../stores/useToastStore'
 import { useInboxStore } from '../../stores/useInboxStore'
 import { useRightPanelStore } from '../../stores/useRightPanelStore'
@@ -1295,7 +1299,16 @@ function KeybindingsTab() {
 
 function AppearanceTab() {
   const [themeId, setThemeId] = useSetting('theme', 'default')
-  const { groupShadows, setGroupShadows } = useUIStore()
+  const {
+    groupShadows,
+    setGroupShadows,
+    spotlightMode,
+    setSpotlightMode,
+    spotlightBlur,
+    setSpotlightBlur,
+    spotlightIncludeSidebars,
+    setSpotlightIncludeSidebars
+  } = useUIStore()
   const { emptyAnimation, particlesEnabled, particleIntensity } = useAnimationSettings()
   const themes = Object.values(THEMES)
 
@@ -1362,6 +1375,47 @@ function AppearanceTab() {
             <span style={{ fontSize: 12, color: 'var(--text-secondary)', minWidth: 32 }}>{Math.round(particleIntensity * 100)}%</span>
           </div>
         </SettingRow>
+      )}
+      <SectionTitle>Spotlight</SectionTitle>
+      <SettingRow
+        label="Spotlight mode"
+        description="Dim and blur unfocused panels to keep focus on the active panel"
+      >
+        <Toggle checked={spotlightMode} onChange={setSpotlightMode} label="Spotlight mode" />
+      </SettingRow>
+      {spotlightMode && (
+        <>
+          <SettingRow
+            label="Background blur"
+            description="Strength of the background blur on dimmed panels"
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <input
+                type="range"
+                min={SPOTLIGHT_BLUR_MIN}
+                max={SPOTLIGHT_BLUR_MAX}
+                step="0.2"
+                value={spotlightBlur}
+                aria-label="Spotlight background blur"
+                onChange={(e) => setSpotlightBlur(Number(e.target.value))}
+                style={{ width: 120, accentColor: 'var(--accent)' }}
+              />
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)', minWidth: 36 }}>
+                {spotlightBlur === 0 ? 'Off' : `${spotlightBlur.toFixed(1)}px`}
+              </span>
+            </div>
+          </SettingRow>
+          <SettingRow
+            label="Include sidebars"
+            description="Also dim the left sidebar and right Inbox/Notepad panel while working in a session (restores on hover or focus)"
+          >
+            <Toggle
+              checked={spotlightIncludeSidebars}
+              onChange={setSpotlightIncludeSidebars}
+              label="Include sidebars in Spotlight"
+            />
+          </SettingRow>
+        </>
       )}
     </>
   )

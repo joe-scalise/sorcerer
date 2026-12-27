@@ -7,7 +7,21 @@ import { useInboxStore } from '../../stores/useInboxStore'
 
 const mocks = vi.hoisted(() => ({
   features: { standaloneAgents: false },
-  ui: { activeDialog: null, contextMenu: null as object | null, openDialog: vi.fn(), splitRoot: null, searchQuery: 'query', setSearchQuery: vi.fn(), expandedGroups: new Set<string>() },
+  ui: {
+    activeDialog: null,
+    contextMenu: null as object | null,
+    openDialog: vi.fn(),
+    splitRoot: null,
+    searchQuery: 'query',
+    setSearchQuery: vi.fn(),
+    expandedGroups: new Set<string>(),
+    focusModeSessionId: null as string | null,
+    exitFocusMode: vi.fn(),
+    maximizedPanelId: null as string | null,
+    unmaximizePanel: vi.fn(),
+    spotlightMode: true,
+    setSpotlightMode: vi.fn()
+  },
   session: { activeSessionId: 'terminal', sessions: [] as Array<{ id: string; type: string; project_id?: string; status?: string; agentId?: string }>, deleteSession: vi.fn().mockResolvedValue(undefined), setActiveSession: vi.fn() },
   agent: { agents: [{ id: 'standalone', name: 'Assistant', description: '', group_id: null }], groups: [] },
   project: { projects: [{ id: 'project', name: 'Project' }] }
@@ -32,6 +46,9 @@ beforeEach(() => {
   mocks.features.standaloneAgents = false
   mocks.ui.contextMenu = null
   mocks.ui.searchQuery = 'query'
+  mocks.ui.focusModeSessionId = null
+  mocks.ui.maximizedPanelId = null
+  mocks.ui.spotlightMode = true
   mocks.session.activeSessionId = 'terminal'
   mocks.session.sessions = [{ id: 'terminal', type: 'quick-terminal' }]
   host = document.createElement('div')
@@ -100,6 +117,18 @@ describe('Escape routing', () => {
     escape(host.querySelector('input')!)
     expect(mocks.ui.setSearchQuery).toHaveBeenCalledWith('')
     expect(mocks.session.deleteSession).not.toHaveBeenCalled()
+  })
+  it('unmaximizes a panel on Escape without disabling Spotlight mode', () => {
+    mocks.ui.maximizedPanelId = 'panel-1'
+    escape(host.querySelector('#menu')!)
+    expect(mocks.ui.unmaximizePanel).toHaveBeenCalledTimes(1)
+    expect(mocks.ui.setSpotlightMode).not.toHaveBeenCalled()
+  })
+  it('refocuses the active terminal on Escape without disabling Spotlight mode', () => {
+    mocks.session.activeSessionId = ''
+    escape(host.querySelector('#menu')!)
+    expect(mocks.ui.setSpotlightMode).not.toHaveBeenCalled()
+    expect(mocks.ui.unmaximizePanel).not.toHaveBeenCalled()
   })
 })
 
