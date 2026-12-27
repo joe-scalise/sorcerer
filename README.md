@@ -1,8 +1,8 @@
 # Sorcerer
 
-Sorcerer is a local desktop workbench for running AI coding CLIs in isolated Git worktrees. It manages multiple sessions, terminals, and notes in one window without replacing your editor.
+Sorcerer is a local desktop workbench for running AI coding CLIs in isolated Git worktrees. It manages multiple sessions, terminals, and notes in one window without replacing your editor. Visit [sorcerer.sh](https://sorcerer.sh) for an overview.
 
-![Sorcerer desktop interface showing four concurrent AI coding-agent sessions](Sorcerer_Screenshot.png)
+![Sorcerer desktop interface showing three concurrent AI coding-agent sessions (Claude Code, Antigravity CLI, and Codex CLI) with Spotlight mode and the Markdown Notepad](Sorcerer_Screenshot.png)
 
 ## Install
 
@@ -66,6 +66,8 @@ Each session has an unattended mode toggle. Review each provider's documentation
 | Codex CLI | `--dangerously-bypass-approvals-and-sandbox` |
 | GitHub Copilot CLI | `--allow-all` |
 
+OpenCode has no unattended CLI flag. It manages tool permissions in its own config.
+
 ## Development
 
 Requires Node.js and npm. Install dependencies and start the app:
@@ -100,6 +102,7 @@ Sorcerer is an independent tool. It is not affiliated with Anthropic, Google, Op
 
 ## Documentation
 
+- [Sorcerer website](https://sorcerer.sh)
 - [Provider setup guide](docs/providers.md)
 - [Android setup guide](docs/android.md)
 - [Contributing guidelines](CONTRIBUTING.md)
