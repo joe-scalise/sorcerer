@@ -27,10 +27,11 @@ const mocks = vi.hoisted(() => ({
   write: vi.fn()
 }))
 vi.mock('@xterm/xterm', () => ({ Terminal: class {
-  options = {}
+  options: Record<string, any>
   cols = 80
   rows = 24
   loadAddon = vi.fn()
+  registerLinkProvider = vi.fn(() => ({ dispose: vi.fn() }))
   element = document.createElement('div')
   open = vi.fn((parent: HTMLElement) => parent.appendChild(this.element))
   write = vi.fn()
@@ -40,7 +41,10 @@ vi.mock('@xterm/xterm', () => ({ Terminal: class {
   onData = vi.fn()
   onSelectionChange = vi.fn()
   attachCustomKeyEventHandler = vi.fn()
-  constructor() { mocks.instances.push(this) }
+  constructor(options: Record<string, any> = {}) {
+    this.options = options
+    mocks.instances.push(this)
+  }
 } }))
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit = vi.fn() } }))
 vi.mock('../Updates', () => ({ Updates: () => null }))
@@ -537,7 +541,39 @@ it('ignores initialization results arriving after unmount', async () => {
   act(() => root.render(null))
   await act(async () => resolveSettings('18'))
   expect(terminal.write).not.toHaveBeenCalled()
-  expect(terminal.options).toEqual({})
+  expect(terminal.options.fontSize).toBe(13)
   expect(mocks.resize).not.toHaveBeenCalled()
   expect(cancelAnimationFrame).toHaveBeenCalled()
+})
+
+it.each(['main', 'popout'] as const)('wires custom linkHandler and plain-text link provider in %s terminal', async (surface) => {
+  await act(async () => root.render(surface === 'main'
+    ? <TerminalView sessionId="keyboard-test" />
+    : <PopoutTerminal sessionId="keyboard-test" onExited={() => {}} />))
+
+  const terminal = mocks.instances[0]
+  expect(terminal.options.linkHandler).toBeDefined()
+  expect(terminal.options.linkHandler.allowNonHttpProtocols).toBe(false)
+  expect(typeof terminal.options.linkHandler.activate).toBe('function')
+  expect(terminal.registerLinkProvider).toHaveBeenCalledOnce()
+
+  // Bare click must NOT open confirmation dialog.
+  useUIStore.setState({ pendingExternalLink: null })
+  const bare = new MouseEvent('click', { ctrlKey: false, metaKey: false, cancelable: true })
+  terminal.options.linkHandler.activate(bare, 'https://example.com', { start: { x: 1, y: 1 }, end: { x: 19, y: 1 } })
+  expect(useUIStore.getState().pendingExternalLink).toBeNull()
+
+  // Ctrl+Click queues the URL in the native confirmation dialog.
+  const previousPlatform = document.documentElement.dataset.platform
+  document.documentElement.dataset.platform = 'win32'
+  try {
+    const ctrl = new MouseEvent('click', { ctrlKey: true, metaKey: false, cancelable: true })
+    terminal.options.linkHandler.activate(ctrl, 'https://example.com', { start: { x: 1, y: 1 }, end: { x: 19, y: 1 } })
+    expect(ctrl.defaultPrevented).toBe(true)
+    expect(useUIStore.getState().pendingExternalLink).toBe('https://example.com')
+  } finally {
+    useUIStore.setState({ pendingExternalLink: null })
+    if (previousPlatform === undefined) delete document.documentElement.dataset.platform
+    else document.documentElement.dataset.platform = previousPlatform
+  }
 })

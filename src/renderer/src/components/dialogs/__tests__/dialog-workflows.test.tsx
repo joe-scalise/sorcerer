@@ -165,6 +165,26 @@ describe('creation and landing workflows', () => {
     }
   })
 
+  it.each([
+    { id: 'claude', name: 'Claude Code', expected: '--dangerously-skip-permissions' },
+    { id: 'antigravity', name: 'Antigravity CLI', expected: '--dangerously-skip-permissions' },
+    { id: 'codex', name: 'Codex CLI', expected: '--dangerously-bypass-approvals-and-sandbox' },
+    { id: 'copilot', name: 'GitHub Copilot CLI', expected: '--allow-all' },
+    { id: 'opencode', name: 'OpenCode', expected: 'no unattended CLI flag' }
+  ])('shows accurate unattended mode hint for $id', async ({ id, name, expected }) => {
+    const initial = { ...mocks.provider }
+    try {
+      Object.assign(mocks.provider, { id, name })
+      await act(async () => root.render(<NewSessionDialog />))
+      expect(host.textContent).toContain(expected)
+      if (id === 'opencode') {
+        expect(host.textContent).toContain("OpenCode's own config")
+      }
+    } finally {
+      Object.assign(mocks.provider, initial)
+    }
+  })
+
   it('keeps the custom model editor visible when its text matches a suggestion', async () => {
     await act(async () => root.render(<NewSessionDialog />))
     await act(async () => host.querySelectorAll<HTMLButtonElement>('[aria-haspopup="listbox"]')[1].click())

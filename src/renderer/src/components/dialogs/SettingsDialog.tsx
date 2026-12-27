@@ -1,4 +1,5 @@
 import { settingsShortcut } from '../../utils/sidebarShortcuts'
+import { getTerminalLinkModifierLabel } from '../../utils/terminalLinks'
 import React, { useState, useRef, useEffect } from 'react'
 import QRCode from 'qrcode'
 import type { PairedDevice, RemotePairingCode } from '../../../../preload'
@@ -40,7 +41,7 @@ const TABS: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
   { id: 'briefing', label: 'Briefing', icon: <BotIcon /> }
 ]
 
-const SHORTCUTS = [
+const BASE_SHORTCUTS = [
   { keys: 'Ctrl + K', action: 'Switch sessions (type, then use arrows and Enter)' },
   { keys: 'Ctrl + N', action: 'New session' },
   { keys: 'Ctrl + B', action: 'Cycle sidebar (expand / collapse / hide)' },
@@ -50,14 +51,15 @@ const SHORTCUTS = [
   { keys: 'Ctrl + Shift + \\', action: 'Split down' },
   { keys: 'Ctrl + W', action: 'Close focused panel' },
   { keys: 'Ctrl + Shift + M', action: 'Maximize focused panel' },
-  { keys: 'Escape', action: 'Clear search / refocus terminal' },
+  { keys: 'Escape', action: 'Clear search, exit Focus Mode, unmaximize, or close panel' },
   { keys: 'Ctrl + Alt + ↑ / ↓', action: 'Navigate sessions' },
   { keys: 'Ctrl + Shift + N', action: 'Toggle quick notes' },
   { keys: 'Ctrl + Shift + I', action: 'Open inbox and capture a thought' },
   { keys: 'Ctrl + Shift + O', action: 'Open notepad' },
   { keys: 'Ctrl + I', action: 'Dictation input overlay' },
   { keys: 'F2', action: 'Rename selected item' },
-  { keys: 'Ctrl + Shift + B', action: 'Toggle briefing panel' }
+  { keys: 'Ctrl + Shift + B', action: 'Toggle briefing panel' },
+  { keys: 'Drag panel titlebar', action: 'Swap or dock split panels' }
 ]
 
 function Toggle({ checked, onChange, label, disabled = false }: { checked: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) {
@@ -226,11 +228,11 @@ function ProfileTab() {
         <div className="profile-avatar-info">
           <span className="profile-avatar-source">
             {avatarSource === 'gravatar' && 'Loaded from Gravatar'}
-            {avatarSource === 'system' && 'Windows account picture'}
+            {avatarSource === 'system' && 'System account picture'}
             {avatarSource === 'initial' && 'Using initial (no image found)'}
           </span>
           <span className="profile-avatar-hint">
-            Set an email below to use your Gravatar, or your Windows account picture will be used automatically.
+            Set an email below to use your Gravatar, or your system account picture will be used automatically.
           </span>
         </div>
       </div>
@@ -265,7 +267,12 @@ function SessionsTab() {
   const [branchPrefix, setBranchPrefix] = useDebouncedSetting('branchPrefix', 'sorcerer/')
   const [autoArchive, setAutoArchive] = useSetting('autoArchive', 'false')
   const [idleTimeout, setIdleTimeout] = useSetting('idleTimeout', '30m')
-  const { showProviderBadges, setShowProviderBadges } = useUIStore()
+  const {
+    showProviderBadges,
+    setShowProviderBadges,
+    confirmExternalLinks,
+    setConfirmExternalLinks
+  } = useUIStore()
 
   return (
     <>
@@ -318,6 +325,16 @@ function SessionsTab() {
             { value: '18', label: '18' },
             { value: '20', label: '20' }
           ]}
+        />
+      </SettingRow>
+      <SettingRow
+        label="Confirm external terminal links"
+        description="Ask before opening Ctrl+Click hyperlinks from terminals in your browser"
+      >
+        <Toggle
+          checked={confirmExternalLinks}
+          onChange={setConfirmExternalLinks}
+          label="Confirm external terminal links"
         />
       </SettingRow>
 
@@ -1282,11 +1299,16 @@ function ProvidersTab() {
 }
 
 function KeybindingsTab() {
+  const linkShortcut = getTerminalLinkModifierLabel().replace('+', ' + ')
+  const shortcuts = [
+    ...BASE_SHORTCUTS,
+    { keys: linkShortcut, action: 'Open terminal hyperlink' }
+  ]
   return (
     <>
       <SectionTitle>Keyboard Shortcuts</SectionTitle>
       <div className="settings-shortcuts">
-        {SHORTCUTS.map((s) => (
+        {shortcuts.map((s) => (
           <div key={s.keys} className="settings-shortcut-row">
             <kbd className="settings-kbd">{s.keys}</kbd>
             <span className="settings-shortcut-action">{s.action}</span>

@@ -704,6 +704,7 @@ function SplitNodeView({ node }: { node: SplitNode }) {
         <div
           className={`split-panel-titlebar${canDragPanel ? ' split-panel-titlebar--draggable' : ''}`}
           draggable={canDragPanel}
+          title={canDragPanel ? 'Drag to swap or dock panel' : undefined}
           onDragStart={handlePanelDragStart}
           onDragEnd={handlePanelDragEnd}
         >
@@ -742,7 +743,12 @@ function SplitNodeView({ node }: { node: SplitNode }) {
               </button>
             )}
             <PanelActionsMenu items={panelMenuItems} />
-            <button className="split-panel-close" onClick={(e) => {
+            <button
+              type="button"
+              className="split-panel-close"
+              aria-label="Close panel"
+              title="Close panel (Ctrl+W)"
+              onClick={(e) => {
               e.stopPropagation()
               // Quick notes: remove from openNotePanels
               if (isQuickNotes && parsedNotes) {
@@ -1055,7 +1061,12 @@ export function MainContent() {
                 </button>
               )}
               <PanelActionsMenu items={activePanelMenuItems} />
-              <button className="split-panel-close" onClick={() => {
+              <button
+                type="button"
+                className="split-panel-close"
+                aria-label="Close panel"
+                title="Close panel (Ctrl+W)"
+                onClick={() => {
                 useQuickNotesStore.getState().removeNotePanel(activeQuickNotes.parentId)
                 useSessionStore.setState({ activeSessionId: null })
               }}>&times;</button>
@@ -1083,7 +1094,12 @@ export function MainContent() {
                 </button>
               )}
               <PanelActionsMenu items={activePanelMenuItems} />
-              <button className="split-panel-close" onClick={() => {
+              <button
+                type="button"
+                className="split-panel-close"
+                aria-label="Close panel"
+                title="Close panel (Ctrl+W)"
+                onClick={() => {
                 if (activeSession?.type === 'quick-terminal') {
                   void deleteSession(activeSession.id).catch(() => {
                     useToastStore.getState().addToast('Could not close the terminal. Please try again.', 'error')

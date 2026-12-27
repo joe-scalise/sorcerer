@@ -5,14 +5,21 @@ import { FitAddon } from '@xterm/addon-fit'
 import { getApi } from './api/client'
 import { observeTerminalSize } from './utils/terminalSizing'
 import { handleShiftEnterKeyEvent, supportsMultilineShiftEnter } from './utils/terminalKeyboard'
+import {
+  createTerminalLinkHandler,
+  createTerminalLinkTooltip,
+  createWebLinkProvider
+} from './utils/terminalLinks'
 import { sameLocalPath } from '../../shared/worktree-branch'
 import { getFeatures } from './features'
 import { getAppliedTheme, getThemeById, applyTheme, toXtermTheme } from './themes'
 import { GitBranchIcon, TerminalIcon, BotIcon, NotesIcon, SplitHorizontalIcon, SplitVerticalIcon, BalanceLayoutIcon, MaximizeIcon, MinimizeIcon, EyeIcon } from './components/icons'
 import { PanelActionsMenu, type PanelActionMenuItem } from './components/PanelActionsMenu'
 import { QuickNotesPanel, parseQuickNotesPanelId } from './components/QuickNotesPanel'
+import { ExternalLinkDialog } from './components/dialogs/ExternalLinkDialog'
+import { ToastContainer } from './components/Toast'
 import { useQuickNotesStore } from './stores/useQuickNotesStore'
-import { findLeaf, findLeafBySession, getAllSessionIds, getFirstLeaf } from './stores/useUIStore'
+import { findLeaf, findLeafBySession, getAllSessionIds, getFirstLeaf, useUIStore } from './stores/useUIStore'
 import { balanceLayout, insertSplit, pruneLayout, resizeSplit } from './utils/splitLayout'
 import { SplitContainer } from './components/SplitContainer'
 import type { SorcererTheme } from './themes'
@@ -177,6 +184,14 @@ export function PopoutTerminal({ sessionId, sessionType, onExited, focusRequest 
     let fontChanged = false
 
     const theme = getAppliedTheme()
+    let terminalRef: Terminal | undefined
+    const tooltip = createTerminalLinkTooltip(() => terminalRef?.element ?? containerRef.current)
+    const linkHandler = createTerminalLinkHandler({
+      onActivateUrl: (url) => useUIStore.getState().requestOpenExternalLink(url),
+      onHoverUrl: (event, url) => tooltip.show(event, url),
+      onLeaveUrl: () => tooltip.hide()
+    })
+
     const terminal = new Terminal({
       cursorBlink: true,
       cursorStyle: 'bar',
@@ -187,8 +202,11 @@ export function PopoutTerminal({ sessionId, sessionType, onExited, focusRequest 
       theme: toXtermTheme(theme),
       allowTransparency: false,
       scrollback: 3000,
-      lineHeight: 1.2
+      lineHeight: 1.2,
+      linkHandler
     })
+    terminalRef = terminal
+    const linkProviderDisposable = terminal.registerLinkProvider?.(createWebLinkProvider(terminal, linkHandler))
 
     const fitAddon = new FitAddon()
     terminal.loadAddon(fitAddon)
@@ -248,6 +266,8 @@ export function PopoutTerminal({ sessionId, sessionType, onExited, focusRequest 
     return () => {
       disposed = true
       window.removeEventListener('sorcerer:fontSizeChange', onFontSizeChange)
+      linkProviderDisposable?.dispose()
+      tooltip.dispose()
       sizing.dispose()
       unsubData()
       unsubExit()
@@ -731,6 +751,8 @@ function PopoutWorkspace({ params }: { params: PopoutParams }) {
       ) : (
         renderNode(splitRoot)
       )}
+      <ToastContainer />
+      <ExternalLinkDialog />
     </div>
   )
 }

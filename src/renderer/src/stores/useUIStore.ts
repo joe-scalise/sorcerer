@@ -1,9 +1,11 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { useSessionStore } from './useSessionStore'
+import { useToastStore } from './useToastStore'
 import type { SplitNode, SplitLeaf, SplitBranch } from '../types'
 import { expandPanelLayout, type PanelExpansionDirection } from '../utils/expandPanelLayout'
 import { balanceLayout, insertSplit, movePanel, pruneLayout, resizeSplit, type PanelDropZone } from '../utils/splitLayout'
+import { isSafeTerminalWebUrl, openExternalTerminalUrl } from '../utils/terminalLinks'
 
 type DialogType =
   | 'new-session'
@@ -142,6 +144,13 @@ interface UIState {
   setGroupShadows: (enabled: boolean) => void
   showProviderBadges: boolean
   setShowProviderBadges: (v: boolean) => void
+
+  // External terminal links
+  confirmExternalLinks: boolean
+  setConfirmExternalLinks: (confirm: boolean) => void
+  pendingExternalLink: string | null
+  requestOpenExternalLink: (url: string) => void
+  clearPendingExternalLink: () => void
 }
 
 // --- Split tree helpers ---
@@ -252,6 +261,9 @@ const setStorage = {
       parsed.state.sidebarWidth = clampSidebarWidth(parsed.state.sidebarWidth)
       if (parsed.state.spotlightBlur !== undefined) {
         parsed.state.spotlightBlur = clampSpotlightBlur(parsed.state.spotlightBlur)
+      }
+      if (typeof parsed.state.confirmExternalLinks !== 'boolean') {
+        parsed.state.confirmExternalLinks = true
       }
       if (Array.isArray(parsed.state.expandedProjects)) {
         const s = new Set<string>()
@@ -568,7 +580,28 @@ export const useUIStore = create<UIState>()(
       groupShadows: false,
       setGroupShadows: (groupShadows) => set({ groupShadows }),
       showProviderBadges: true,
-      setShowProviderBadges: (v) => set({ showProviderBadges: v })
+      setShowProviderBadges: (v) => set({ showProviderBadges: v }),
+
+      confirmExternalLinks: true,
+      setConfirmExternalLinks: (confirmExternalLinks) => set({ confirmExternalLinks }),
+      pendingExternalLink: null,
+      requestOpenExternalLink: (url) => {
+        if (!isSafeTerminalWebUrl(url)) {
+          useToastStore.getState().addToast('Blocked unsafe link URL. Only HTTP and HTTPS links can be opened.', 'error')
+          return
+        }
+        if (!get().confirmExternalLinks) {
+          void openExternalTerminalUrl(url).catch((err) => {
+            useToastStore.getState().addToast(
+              err instanceof Error ? `Failed to open link: ${err.message}` : 'Failed to open link.',
+              'error'
+            )
+          })
+          return
+        }
+        set({ pendingExternalLink: url })
+      },
+      clearPendingExternalLink: () => set({ pendingExternalLink: null })
     }),
     {
       name: 'sorcerer-ui-store',
@@ -582,6 +615,9 @@ export const useUIStore = create<UIState>()(
           state.spotlightMode = true
           state.spotlightBlur = SPOTLIGHT_BLUR_DEFAULT
           state.spotlightIncludeSidebars = false
+        }
+        if (typeof state.confirmExternalLinks !== 'boolean') {
+          state.confirmExternalLinks = true
         }
         return state as unknown as UIState
       },
@@ -603,7 +639,8 @@ export const useUIStore = create<UIState>()(
         spotlightMode: state.spotlightMode,
         spotlightBlur: state.spotlightBlur,
         spotlightIncludeSidebars: state.spotlightIncludeSidebars,
-        poppedOutSessionIds: state.poppedOutSessionIds
+        poppedOutSessionIds: state.poppedOutSessionIds,
+        confirmExternalLinks: state.confirmExternalLinks
       })
     }
   )

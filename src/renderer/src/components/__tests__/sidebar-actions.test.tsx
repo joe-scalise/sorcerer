@@ -118,6 +118,16 @@ describe('contextual creation', () => {
     expect(useUIStore.getState().contextMenu?.type).toBe('projects-header')
   })
 
+  it('shows an inline Add project button in the empty state and opens the add-project dialog', () => {
+    useProjectStore.setState({ projects: [], groups: [] })
+    act(() => root.render(<ProjectTree />))
+    expect(host.querySelector('.projects-empty')?.textContent).toContain('No projects yet')
+    const button = host.querySelector<HTMLButtonElement>('.projects-empty-action')!
+    expect(button.textContent).toBe('Add project')
+    act(() => button.click())
+    expect(useUIStore.getState()).toMatchObject({ activeDialog: 'add-project', dialogTargetId: null })
+  })
+
   it('keeps New session last and separate from the folder toggle as sessions are added', () => {
     vi.useFakeTimers()
     act(() => root.render(<ProjectTree />))

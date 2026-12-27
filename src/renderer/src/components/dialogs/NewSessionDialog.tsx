@@ -109,12 +109,16 @@ export function NewSessionDialog() {
   const canSubmit = !!project && !!activeGitInfo && !!name.trim() && !!selectedProvider && detectedProviders.length > 0 && !submitting
   const bypassHint =
     provider === 'claude'
-      ? 'Claude skips permission prompts and can run tools without asking.'
+      ? 'Claude Code passes --dangerously-skip-permissions and runs tools without asking.'
       : provider === 'antigravity'
-        ? 'Antigravity CLI auto-approves all tool permission requests without asking.'
+        ? 'Antigravity CLI passes --dangerously-skip-permissions and auto-approves all tool permission requests.'
         : provider === 'codex'
-          ? 'Codex skips approval prompts and disables sandbox restrictions.'
-          : 'Automatically approves tool actions where supported by this provider.'
+          ? 'Codex CLI passes --dangerously-bypass-approvals-and-sandbox to skip approval prompts and sandbox restrictions.'
+          : provider === 'copilot'
+            ? 'GitHub Copilot CLI passes --allow-all to approve all tool actions without asking.'
+            : provider === 'opencode'
+              ? "OpenCode has no unattended CLI flag — tool permissions are managed in OpenCode's own config."
+              : 'Automatically approves tool actions where supported by this provider.'
 
   const resetAndClose = () => {
     setName('')

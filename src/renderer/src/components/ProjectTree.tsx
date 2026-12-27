@@ -1331,7 +1331,18 @@ export const ProjectTree = memo(function ProjectTree() {
       </div>
 
       <div className="tree" onDragLeave={() => { setDropTarget(null); setTopLevelDropTarget(null) }}>
-        {!projects.length && !groups.length && <p className="projects-empty">No projects yet</p>}
+        {!projects.length && !groups.length && (
+          <div className="projects-empty">
+            <span>No projects yet</span>
+            <button
+              type="button"
+              className="projects-empty-action"
+              onClick={() => openDialog('add-project')}
+            >
+              Add project
+            </button>
+          </div>
+        )}
         {orderedTopLevelKeys.map((entryKey, index) => {
           if (entryKey.startsWith('project:')) {
             const project = ungroupedProjectByKey.get(entryKey)

@@ -4,6 +4,11 @@ import { FitAddon } from '@xterm/addon-fit'
 import { getApi } from '../api/client'
 import { observeTerminalSize } from '../utils/terminalSizing'
 import { handleShiftEnterKeyEvent, supportsMultilineShiftEnter } from '../utils/terminalKeyboard'
+import {
+  createTerminalLinkHandler,
+  createTerminalLinkTooltip,
+  createWebLinkProvider
+} from '../utils/terminalLinks'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useAgentStore } from '../stores/useAgentStore'
 import { useUIStore } from '../stores/useUIStore'
@@ -91,6 +96,13 @@ function AttachedTerminal({ sessionId, pid, isFocused }: TerminalViewProps) {
     }
     if (!cached) {
       const theme = getAppliedTheme()
+      let terminalRef: Terminal | undefined
+      const tooltip = createTerminalLinkTooltip(() => terminalRef?.element ?? containerRef.current)
+      const linkHandler = createTerminalLinkHandler({
+        onActivateUrl: (url) => useUIStore.getState().requestOpenExternalLink(url),
+        onHoverUrl: (event, url) => tooltip.show(event, url),
+        onLeaveUrl: () => tooltip.hide()
+      })
 
       const terminal = new Terminal({
         cursorBlink: true,
@@ -102,8 +114,11 @@ function AttachedTerminal({ sessionId, pid, isFocused }: TerminalViewProps) {
         theme: toXtermTheme(theme),
         allowTransparency: false,
         scrollback: 5000,
-        lineHeight: 1.2
+        lineHeight: 1.2,
+        linkHandler
       })
+      terminalRef = terminal
+      const linkProviderDisposable = terminal.registerLinkProvider?.(createWebLinkProvider(terminal, linkHandler))
 
       const fitAddon = new FitAddon()
       terminal.loadAddon(fitAddon)
@@ -192,6 +207,8 @@ function AttachedTerminal({ sessionId, pid, isFocused }: TerminalViewProps) {
       })
 
       cached._ipcCleanup = () => {
+        linkProviderDisposable?.dispose()
+        tooltip.dispose()
         unsubData()
         unsubExit()
       }

@@ -78,15 +78,17 @@ describe('panel header reverse-action icons', () => {
     await act(async () => root.render(<MainContent />))
     const panels = host.querySelectorAll('.split-panel')
     expect(panels).toHaveLength(2)
-    expect(getActionLabels(panels[0])).toEqual(['Turn off Spotlight', 'Panel actions', '×'])
-    expect(getActionLabels(panels[1])).toEqual(['Panel actions', '×'])
+    expect(getActionLabels(panels[0])).toEqual(['Turn off Spotlight', 'Panel actions', 'Close panel'])
+    expect(getActionLabels(panels[1])).toEqual(['Panel actions', 'Close panel'])
+    expect(panels[0].querySelector<HTMLButtonElement>('.split-panel-close')?.getAttribute('title')).toBe('Close panel (Ctrl+W)')
+    expect(panels[1].querySelector<HTMLButtonElement>('.split-panel-close')?.getAttribute('title')).toBe('Close panel (Ctrl+W)')
 
     const turnOff = panels[0].querySelector<HTMLButtonElement>('[aria-label="Turn off Spotlight"]')!
     act(() => turnOff.click())
 
     expect(useUIStore.getState().spotlightMode).toBe(false)
-    expect(getActionLabels(panels[0])).toEqual(['Panel actions', '×'])
-    expect(getActionLabels(panels[1])).toEqual(['Panel actions', '×'])
+    expect(getActionLabels(panels[0])).toEqual(['Panel actions', 'Close panel'])
+    expect(getActionLabels(panels[1])).toEqual(['Panel actions', 'Close panel'])
   })
 
   it('shows Restore on a maximized panel and restores the split layout when clicked', async () => {
@@ -103,7 +105,7 @@ describe('panel header reverse-action icons', () => {
 
     await act(async () => root.render(<MainContent />))
     const panel = host.querySelector('.split-panel')!
-    expect(getActionLabels(panel)).toEqual(['Restore', 'Panel actions', '×'])
+    expect(getActionLabels(panel)).toEqual(['Restore', 'Panel actions', 'Close panel'])
 
     const restore = panel.querySelector<HTMLButtonElement>('[aria-label="Restore"]')!
     act(() => restore.click())
@@ -126,7 +128,7 @@ describe('panel header reverse-action icons', () => {
 
     await act(async () => root.render(<MainContent />))
     const panel = host.querySelector('.split-panel')!
-    expect(getActionLabels(panel)).toEqual(['Turn off Spotlight', 'Restore', 'Panel actions', '×'])
+    expect(getActionLabels(panel)).toEqual(['Turn off Spotlight', 'Restore', 'Panel actions', 'Close panel'])
   })
 
   it('hides Turn off Spotlight on single-panel views unless Include sidebars is on', async () => {
@@ -139,13 +141,14 @@ describe('panel header reverse-action icons', () => {
     })
 
     await act(async () => root.render(<MainContent />))
-    expect(getActionLabels(host.querySelector('.split-panel')!)).toEqual(['Panel actions', '×'])
+    expect(getActionLabels(host.querySelector('.split-panel')!)).toEqual(['Panel actions', 'Close panel'])
+    expect(host.querySelector<HTMLButtonElement>('.split-panel-close')?.getAttribute('title')).toBe('Close panel (Ctrl+W)')
 
     await act(async () => useUIStore.setState({ spotlightIncludeSidebars: true }))
-    expect(getActionLabels(host.querySelector('.split-panel')!)).toEqual(['Turn off Spotlight', 'Panel actions', '×'])
+    expect(getActionLabels(host.querySelector('.split-panel')!)).toEqual(['Turn off Spotlight', 'Panel actions', 'Close panel'])
 
     await act(async () => useUIStore.setState({ spotlightMode: false }))
-    expect(getActionLabels(host.querySelector('.split-panel')!)).toEqual(['Panel actions', '×'])
+    expect(getActionLabels(host.querySelector('.split-panel')!)).toEqual(['Panel actions', 'Close panel'])
   })
 
   it('shows Turn off Spotlight on single-panel quick notes view only when Include sidebars is on', async () => {
@@ -157,9 +160,10 @@ describe('panel header reverse-action icons', () => {
     })
 
     await act(async () => root.render(<MainContent />))
-    expect(getActionLabels(host.querySelector('.split-panel')!)).toEqual(['Panel actions', '×'])
+    expect(getActionLabels(host.querySelector('.split-panel')!)).toEqual(['Panel actions', 'Close panel'])
+    expect(host.querySelector<HTMLButtonElement>('.split-panel-close')?.getAttribute('title')).toBe('Close panel (Ctrl+W)')
 
     await act(async () => useUIStore.setState({ spotlightIncludeSidebars: true }))
-    expect(getActionLabels(host.querySelector('.split-panel')!)).toEqual(['Turn off Spotlight', 'Panel actions', '×'])
+    expect(getActionLabels(host.querySelector('.split-panel')!)).toEqual(['Turn off Spotlight', 'Panel actions', 'Close panel'])
   })
 })

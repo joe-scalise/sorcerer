@@ -18,6 +18,7 @@ import { QuickNotesOverlay } from './components/QuickNotesOverlay'
 import { EditMissionDialog } from './components/dialogs/EditMissionDialog'
 import { BriefingPanel } from './components/BriefingPanel'
 import { MoveToGroupDialog } from './components/dialogs/MoveToGroupDialog'
+import { ExternalLinkDialog } from './components/dialogs/ExternalLinkDialog'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { useProjectStore } from './stores/useProjectStore'
 import { useSessionStore } from './stores/useSessionStore'
@@ -359,6 +360,7 @@ export function App() {
       <QuickNotesOverlay />
       {getFeatures().standaloneAgents && activeDialog === 'edit-agent-mission' && <EditMissionDialog />}
       <MoveToGroupDialog />
+      <ExternalLinkDialog />
       <BriefingPanel open={briefingOpen} onClose={closeBriefing} />
     </div>
   )

@@ -113,6 +113,7 @@ describe('panel drag-and-drop rearrangement', () => {
     expect(titlebars).toHaveLength(2)
     expect(titlebars[0].draggable).toBe(true)
     expect(titlebars[0].classList.contains('split-panel-titlebar--draggable')).toBe(true)
+    expect(titlebars[0].getAttribute('title')).toBe('Drag to swap or dock panel')
 
     // Drag start on an action button should be prevented and not mount shields
     const actionBtn = titlebars[0].querySelector<HTMLButtonElement>('.split-panel-actions button')!
@@ -130,6 +131,7 @@ describe('panel drag-and-drop rearrangement', () => {
     const maxTitlebar = host.querySelector<HTMLDivElement>('.split-panel-titlebar')!
     expect(maxTitlebar.draggable).toBe(false)
     expect(maxTitlebar.classList.contains('split-panel-titlebar--draggable')).toBe(false)
+    expect(maxTitlebar.getAttribute('title')).toBeNull()
   })
 
   it('mounts drop shields only on non-source panels, pauses spotlight dimming, and updates preview labels across zones', async () => {
