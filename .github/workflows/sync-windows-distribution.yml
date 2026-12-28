@@ -1,0 +1,141 @@
+name: Sync Windows Distribution
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published desktop release tag (e.g. v1.16.0). Leave empty for latest published desktop v* release."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sync-windows-distribution
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install YAML manifest dependency
+        run: npm ci --ignore-scripts
+
+      - name: Resolve published desktop release tag
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
+          RELEASE_TAG=$(node -e '
+            const releases = require(process.argv[1]).flat();
+            const requested = (process.env.INPUT_TAG || "").trim();
+            const desktopTagRe = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
+            if (requested) {
+              if (requested.startsWith("android-v")) {
+                throw new Error(`Refusing Android release tag: ${requested}`);
+              }
+              if (!desktopTagRe.test(requested)) {
+                throw new Error(`Invalid desktop release tag: ${requested}`);
+              }
+              const match = releases.find(r => r.tag_name === requested);
+              if (!match || match.draft || match.prerelease) {
+                throw new Error(`Release is not published as a stable release: ${requested}`);
+              }
+              console.log(match.tag_name);
+            } else {
+              const latest = releases.find(r => !r.draft && !r.prerelease && !r.tag_name.startsWith("android-v") && desktopTagRe.test(r.tag_name));
+              if (!latest) {
+                throw new Error("No published stable desktop v* release found");
+              }
+              console.log(latest.tag_name);
+            }
+          ' "$RUNNER_TEMP/releases.json")
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Resolved desktop release: $RELEASE_TAG"
+
+      - name: Download SHA256SUMS.txt from published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -p "SHA256SUMS.txt" -D artifacts
+
+      - name: Update Scoop bucket manifest on main
+        id: scoop
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node scripts/update-scoop-manifest.cjs "$RELEASE_TAG" artifacts/SHA256SUMS.txt bucket/sorcerer.json
+          if git diff --quiet -- bucket/sorcerer.json; then
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            echo "Scoop manifest is already up to date for $RELEASE_TAG"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add bucket/sorcerer.json
+            git commit -m "chore(scoop): update manifest to $RELEASE_TAG"
+            git pull --rebase origin main
+            git push origin HEAD:main
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate WinGet 1.6.0 manifests
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node scripts/generate-winget-manifests.cjs "$RELEASE_TAG" artifacts/SHA256SUMS.txt winget-manifests
+
+      - name: Upload WinGet manifests artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: winget-manifests-${{ steps.release.outputs.tag }}
+          path: winget-manifests/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Submit WinGet package update PR (optional)
+        id: winget_pr
+        if: env.WINGET_TOKEN != ''
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
+        with:
+          identifier: JoeScalise.Sorcerer
+          release-tag: ${{ steps.release.outputs.tag }}
+          installers-regex: 'win-x64\.exe$'
+          release-notes-url: https://github.com/${{ github.repository }}/releases/tag/${{ steps.release.outputs.tag }}
+          token: ${{ env.WINGET_TOKEN }}
+
+      - name: Write WDSI and distribution job summary
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          SCOOP_UPDATED: ${{ steps.scoop.outputs.updated }}
+          WINGET_SUBMITTED: ${{ steps.winget_pr.outcome == 'success' && 'true' || (steps.winget_pr.outcome == 'failure' && 'failed' || 'skipped') }}
+        run: node scripts/write-release-summary.cjs "$RELEASE_TAG" artifacts/SHA256SUMS.txt

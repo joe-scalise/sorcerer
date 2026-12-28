@@ -1,0 +1,37 @@
+{
+  "version": "1.16.0",
+  "description": "Multi-session desktop workbench for orchestrating AI coding agents in isolated Git worktrees.",
+  "homepage": "https://sorcerer.sh",
+  "license": "Apache-2.0",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/joe-scalise/sorcerer/releases/download/v1.16.0/Sorcerer-1.16.0-win-x64.exe#/dl.7z",
+      "hash": "6bf25331f139ca6f4a4857d6bae3ece3d0a1af525041bc18bba22b30f9921aa9"
+    }
+  },
+  "pre_install": [
+    "Expand-7zipArchive \"$dir\\`$PLUGINSDIR\\app-64.7z\" \"$dir\"",
+    "Remove-Item \"$dir\\`$*\", \"$dir\\Uninstall*\" -Force -Recurse -ErrorAction SilentlyContinue"
+  ],
+  "bin": "Sorcerer.exe",
+  "shortcuts": [
+    [
+      "Sorcerer.exe",
+      "Sorcerer"
+    ]
+  ],
+  "checkver": {
+    "github": "https://github.com/joe-scalise/sorcerer"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": "https://github.com/joe-scalise/sorcerer/releases/download/v$version/Sorcerer-$version-win-x64.exe#/dl.7z",
+        "hash": {
+          "url": "$baseurl/SHA256SUMS.txt",
+          "regex": "(?m)^$sha256\\s+Sorcerer-$version-win-x64\\.exe\\r?$"
+        }
+      }
+    }
+  }
+}

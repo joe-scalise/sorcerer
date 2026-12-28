@@ -21,6 +21,32 @@ chmod +x ./Sorcerer-<version>-linux-x86_64.AppImage
 
 The AppImage includes its FUSE runtime. You do not need to install `fuse2`. Windows and Linux AppImage support managed updates.
 
+### Scoop (Windows)
+
+Install or update Sorcerer with Scoop:
+
+```powershell
+scoop bucket add sorcerer https://github.com/joe-scalise/sorcerer
+scoop install sorcerer/sorcerer
+```
+
+### Verify downloads
+
+Compare your download against the published checksums in [`SHA256SUMS.txt`](https://github.com/joe-scalise/sorcerer/releases/latest/download/SHA256SUMS.txt):
+
+```powershell
+# Windows (PowerShell)
+Get-FileHash .\Sorcerer-<version>-win-x64.exe -Algorithm SHA256
+```
+
+```bash
+# macOS
+shasum -a 256 ./Sorcerer-<version>-mac-<arch>.dmg
+
+# Linux
+sha256sum ./Sorcerer-<version>-linux-x86_64.AppImage
+```
+
 **Android:** Sideloadable APKs use separate `android-v*` releases. See the [Android setup guide](docs/android.md).
 
 ## Supported providers

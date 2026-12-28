@@ -326,3 +326,89 @@ jobs:
           fi
           gh release upload "$RELEASE_TAG" artifacts/* --clobber
           gh release edit "$RELEASE_TAG" --draft=false --latest
+
+  distribute:
+    needs: [validate, stage]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install YAML manifest dependency
+        run: npm ci --ignore-scripts
+
+      - name: Download release candidate artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: Sorcerer-${{ needs.validate.outputs.tag }}-release-candidate
+          path: artifacts
+
+      - name: Update Scoop bucket manifest on main
+        id: scoop
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node scripts/update-scoop-manifest.cjs "$RELEASE_TAG" artifacts/SHA256SUMS.txt bucket/sorcerer.json
+          if git diff --quiet -- bucket/sorcerer.json; then
+            echo "updated=false" >> "$GITHUB_OUTPUT"
+            echo "Scoop manifest is already up to date for $RELEASE_TAG"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add bucket/sorcerer.json
+            git commit -m "chore(scoop): update manifest to $RELEASE_TAG"
+            git pull --rebase origin main
+            git push origin HEAD:main
+            echo "updated=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Generate WinGet 1.6.0 manifests
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          node scripts/generate-winget-manifests.cjs "$RELEASE_TAG" artifacts/SHA256SUMS.txt winget-manifests
+
+      - name: Upload WinGet manifests artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: winget-manifests-${{ needs.validate.outputs.tag }}
+          path: winget-manifests/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Submit WinGet package update PR (optional)
+        id: winget_pr
+        if: env.WINGET_TOKEN != ''
+        uses: vedantmgoyal9/winget-releaser@b7370d4d152efdce803a26cc6ca9eee58cb2ad54 # v2
+        with:
+          identifier: JoeScalise.Sorcerer
+          release-tag: ${{ needs.validate.outputs.tag }}
+          installers-regex: 'win-x64\.exe$'
+          release-notes-url: https://github.com/${{ github.repository }}/releases/tag/${{ needs.validate.outputs.tag }}
+          token: ${{ env.WINGET_TOKEN }}
+
+      - name: Write WDSI and distribution job summary
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.validate.outputs.tag }}
+          SCOOP_UPDATED: ${{ steps.scoop.outputs.updated }}
+          WINGET_SUBMITTED: ${{ steps.winget_pr.outcome == 'success' && 'true' || (steps.winget_pr.outcome == 'failure' && 'failed' || 'skipped') }}
+        run: node scripts/write-release-summary.cjs "$RELEASE_TAG" artifacts/SHA256SUMS.txt

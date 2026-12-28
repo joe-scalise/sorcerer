@@ -8,6 +8,9 @@ const YAML = require('yaml')
 const { validateRelease } = require('./validate-release.cjs')
 const { prepareReleaseAssets } = require('./prepare-release-assets.cjs')
 const { captureSmoke } = require('./capture-smoke.cjs')
+const { parseSha256Sums, buildScoopManifest } = require('./update-scoop-manifest.cjs')
+const { generateWingetManifests } = require('./generate-winget-manifests.cjs')
+const { formatReleaseSummary, WDSI_URL } = require('./write-release-summary.cjs')
 
 test('waits for a painted smoke window and rejects a persistently blank capture', async () => {
   const blank = { isEmpty: () => false, toBitmap: () => Buffer.alloc(4096, 16) }
@@ -227,4 +230,99 @@ test('checks both modern and legacy manifest digests and paths', async (t) => {
     changeManifest(directory, 'latest.yml', update)
     await assert.rejects(prepareReleaseAssets(root, directory), /SHA512 does not match|must reference only/)
   }
+})
+
+test('parseSha256Sums parses valid checksums and rejects missing installers or invalid hashes', () => {
+  const hashA = 'a'.repeat(64)
+  const hashB = 'B'.repeat(64)
+  const text = `${hashA}  Sorcerer-1.16.0-linux-x86_64.AppImage\n${hashB} *Sorcerer-1.16.0-win-x64.exe\n\n`
+  const parsed = parseSha256Sums(text)
+  assert.equal(parsed.get('Sorcerer-1.16.0-linux-x86_64.AppImage'), hashA)
+  assert.equal(parseSha256Sums(text, 'Sorcerer-1.16.0-win-x64.exe'), hashB.toLowerCase())
+  assert.throws(() => parseSha256Sums(text, 'Sorcerer-9.9.9-win-x64.exe'), /not found/)
+  assert.throws(() => parseSha256Sums('not-a-hash  Sorcerer-1.16.0-win-x64.exe\n'), /Invalid SHA256SUMS line/)
+  assert.throws(() => parseSha256Sums('abc123  Sorcerer-1.16.0-win-x64.exe\n'), /Invalid SHA256SUMS line/)
+})
+
+test('buildScoopManifest produces a valid Scoop NSIS manifest with autoupdate', () => {
+  const upperHash = '6BF25331F139CA6F4A4857D6BAE3ECE3D0A1AF525041BC18BBA22B30F9921AA9'
+  const manifest = buildScoopManifest({
+    version: 'v1.16.0',
+    sha256: upperHash,
+    description: 'Sorcerer desktop workbench',
+    homepage: 'https://sorcerer.sh',
+    license: 'Apache-2.0',
+    repo: 'joe-scalise/sorcerer'
+  })
+  const roundTripped = JSON.parse(JSON.stringify(manifest))
+  assert.equal(roundTripped.version, '1.16.0')
+  assert.equal(roundTripped.architecture['64bit'].url, 'https://github.com/joe-scalise/sorcerer/releases/download/v1.16.0/Sorcerer-1.16.0-win-x64.exe#/dl.7z')
+  assert.ok(roundTripped.architecture['64bit'].url.endsWith('#/dl.7z'))
+  assert.equal(roundTripped.architecture['64bit'].hash, upperHash.toLowerCase())
+  assert.ok(Array.isArray(roundTripped.pre_install) && roundTripped.pre_install.some((cmd) => cmd.includes('app-64.7z')))
+  assert.equal(roundTripped.bin, 'Sorcerer.exe')
+  assert.deepEqual(roundTripped.shortcuts, [['Sorcerer.exe', 'Sorcerer']])
+  assert.equal(roundTripped.checkver.github, 'https://github.com/joe-scalise/sorcerer')
+  assert.equal(roundTripped.autoupdate.architecture['64bit'].hash.url, '$baseurl/SHA256SUMS.txt')
+  assert.throws(() => buildScoopManifest({ version: '1.16.0', sha256: 'bad' }), /Invalid SHA256 hash/)
+})
+
+test('generateWingetManifests creates all three valid WinGet 1.6.0 manifests', () => {
+  const lowerHash = '6bf25331f139ca6f4a4857d6bae3ece3d0a1af525041bc18bba22b30f9921aa9'
+  const manifests = generateWingetManifests({
+    version: 'v1.16.0',
+    sha256: lowerHash,
+    releaseDate: '2026-12-26',
+    description: 'Sorcerer desktop workbench',
+    homepage: 'https://sorcerer.sh',
+    license: 'Apache-2.0',
+    repo: 'joe-scalise/sorcerer'
+  })
+  assert.deepEqual(Object.keys(manifests).sort(), [
+    'JoeScalise.Sorcerer.installer.yaml',
+    'JoeScalise.Sorcerer.locale.en-US.yaml',
+    'JoeScalise.Sorcerer.yaml'
+  ])
+  const versionDoc = YAML.parse(manifests['JoeScalise.Sorcerer.yaml'])
+  const installerDoc = YAML.parse(manifests['JoeScalise.Sorcerer.installer.yaml'])
+  const localeDoc = YAML.parse(manifests['JoeScalise.Sorcerer.locale.en-US.yaml'])
+
+  assert.equal(versionDoc.PackageIdentifier, 'JoeScalise.Sorcerer')
+  assert.equal(versionDoc.ManifestVersion, '1.6.0')
+  assert.equal(installerDoc.PackageIdentifier, 'JoeScalise.Sorcerer')
+  assert.equal(installerDoc.InstallerType, 'nullsoft')
+  assert.equal(installerDoc.Scope, 'user')
+  assert.equal(installerDoc.UpgradeBehavior, 'install')
+  assert.equal(installerDoc.ReleaseDate, '2026-12-26')
+  assert.equal(installerDoc.Installers[0].Architecture, 'x64')
+  assert.equal(installerDoc.Installers[0].InstallerUrl, 'https://github.com/joe-scalise/sorcerer/releases/download/v1.16.0/Sorcerer-1.16.0-win-x64.exe')
+  assert.equal(installerDoc.Installers[0].InstallerSha256, lowerHash.toUpperCase())
+  assert.equal(localeDoc.PackageIdentifier, 'JoeScalise.Sorcerer')
+  assert.equal(localeDoc.Publisher, 'Joe Scalise')
+  assert.equal(localeDoc.PackageName, 'Sorcerer')
+  assert.equal(localeDoc.License, 'Apache-2.0')
+  assert.equal(localeDoc.PackageUrl, 'https://sorcerer.sh')
+  assert.equal(localeDoc.ReleaseNotesUrl, 'https://github.com/joe-scalise/sorcerer/releases/tag/v1.16.0')
+})
+
+test('formatReleaseSummary includes WDSI checklist, SHA256, Scoop commands, and WinGet status', () => {
+  const hash = '6bf25331f139ca6f4a4857d6bae3ece3d0a1af525041bc18bba22b30f9921aa9'
+  const summary = formatReleaseSummary({
+    tag: 'v1.16.0',
+    version: '1.16.0',
+    winInstaller: 'Sorcerer-1.16.0-win-x64.exe',
+    winSha256: hash,
+    repo: 'joe-scalise/sorcerer',
+    scoopUpdated: true,
+    wingetSubmitted: 'skipped'
+  })
+  assert.ok(summary.includes(WDSI_URL))
+  assert.ok(summary.includes(hash))
+  assert.ok(summary.includes('https://github.com/joe-scalise/sorcerer/releases/download/v1.16.0/Sorcerer-1.16.0-win-x64.exe'))
+  assert.ok(summary.includes('https://github.com/joe-scalise/sorcerer/releases/download/v1.16.0/SHA256SUMS.txt'))
+  assert.ok(summary.includes('scoop bucket add sorcerer https://github.com/joe-scalise/sorcerer'))
+  assert.ok(summary.includes('scoop install sorcerer/sorcerer'))
+  assert.ok(summary.includes('Updated `bucket/sorcerer.json` on `main`.'))
+  assert.ok(summary.includes('WINGET_TOKEN'))
+  assert.ok(summary.includes('winget-manifests-v1.16.0'))
 })
