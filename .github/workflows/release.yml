@@ -56,8 +56,9 @@ jobs:
               dist/*.exe
               dist/*.exe.blockmap
               dist/latest.yml
-          - os: macos-26
+          - os: macos-15-intel
             arch: arm64
+            cross_build: true
             build_script: build:mac
             artifact_glob: "dist/*.dmg"
           - os: macos-15-intel
@@ -121,9 +122,10 @@ jobs:
       - run: npm ci
 
       - name: Rebuild native modules for Electron
-        run: npm run rebuild
+        run: npx @electron/rebuild -f -w node-pty --arch ${{ matrix.arch }}
 
       - name: Smoke test Electron native modules
+        if: ${{ !matrix.cross_build }}
         run: npm run smoke:native
 
       - name: Smoke test managed update download integrity
@@ -219,7 +221,47 @@ jobs:
           echo 'AppImage runtime did not mount within 20 seconds' >&2
           exit 1
 
+      - name: Verify cross-built macOS arm64 package
+        if: ${{ runner.os == 'macOS' && matrix.cross_build }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="dist/mac-arm64/Sorcerer.app"
+          bin="$app/Contents/MacOS/Sorcerer"
+          asar="$app/Contents/Resources/app.asar"
+          test -f "$bin"
+          test -f "$asar"
+          app_archs="$(lipo -archs "$bin")"
+          echo "Sorcerer binary archs: $app_archs"
+          echo "$app_archs" | grep -qw "arm64"
+          release_dir="$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/build/Release"
+          if [ -d "$release_dir" ]; then
+            for f in "$release_dir/pty.node" "$release_dir/spawn-helper"; do
+              if [ -e "$f" ]; then
+                archs="$(lipo -archs "$f")"
+                echo "$f archs: $archs"
+                test "$archs" = "arm64"
+              fi
+            done
+          fi
+          prebuild_dir="$app/Contents/Resources/app.asar.unpacked/node_modules/node-pty/prebuilds/darwin-arm64"
+          if [ -f "$prebuild_dir/pty.node" ]; then
+            archs="$(lipo -archs "$prebuild_dir/pty.node")"
+            echo "$prebuild_dir/pty.node archs: $archs"
+            echo "$archs" | grep -qw "arm64"
+          fi
+          for helper in "$release_dir/spawn-helper" "$prebuild_dir/spawn-helper"; do
+            if [ -e "$helper" ]; then
+              test -x "$helper"
+            fi
+          done
+          dmgs=(dist/Sorcerer-*-mac-arm64.dmg)
+          test "${#dmgs[@]}" -eq 1
+          test -s "${dmgs[0]}"
+          echo "Verified cross-built arm64 package: ${dmgs[0]}"
+
       - name: Smoke test packaged native dependencies
+        if: ${{ !matrix.cross_build }}
         run: node scripts/smoke-native.cjs --packaged
 
       - name: Configure Chromium sandbox for Linux CI smoke test
@@ -234,6 +276,7 @@ jobs:
           sudo chmod 4755 -- "$SANDBOX_PATH"
 
       - name: Smoke test packaged app boot and persistence
+        if: ${{ !matrix.cross_build }}
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
@@ -243,6 +286,7 @@ jobs:
           fi
 
       - name: Smoke test shared database instance lock
+        if: ${{ !matrix.cross_build }}
         shell: bash
         run: |
           if [[ "$RUNNER_OS" == "Linux" ]]; then
@@ -252,6 +296,7 @@ jobs:
           fi
 
       - name: Upload app smoke screenshot
+        if: ${{ !matrix.cross_build }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: smoke-${{ runner.os }}-${{ matrix.arch }}
