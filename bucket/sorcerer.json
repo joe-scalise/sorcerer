@@ -1,12 +1,12 @@
 {
-  "version": "1.16.1",
+  "version": "1.16.2",
   "description": "Multi-session desktop workbench for orchestrating AI coding agents in isolated Git worktrees.",
   "homepage": "https://sorcerer.sh",
   "license": "Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/joe-scalise/sorcerer/releases/download/v1.16.1/Sorcerer-1.16.1-win-x64.exe#/dl.7z",
-      "hash": "73e4ac2542f999cd5d829deb15b5974035672e55d8b1dbfd065bf79d4fc5261c"
+      "url": "https://github.com/joe-scalise/sorcerer/releases/download/v1.16.2/Sorcerer-1.16.2-win-x64.exe#/dl.7z",
+      "hash": "94d44b38d2cb29127fb5a3e28c4209dc44cf409ca543807484fef382301a0865"
     }
   },
   "pre_install": [
