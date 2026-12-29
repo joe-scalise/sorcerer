@@ -12,7 +12,6 @@ import { PTYService } from './services/pty-service'
 import { DatabaseService } from './services/database-service'
 import { getSorcererDataDir, hasCustomSorcererDataDir } from './services/data-dir'
 import { WorktreeService } from './services/worktree-service'
-import { FileWatcherService } from './services/file-watcher-service'
 import { PopoutService } from './services/popout-service'
 import { findProviderRunner } from './services/provider-runners'
 import { persistSessionExit } from './services/session-exit'
@@ -87,7 +86,6 @@ let mainWindow: BrowserWindow | null = null
 let ptyService: PTYService
 let dbService: DatabaseService
 let worktreeService: WorktreeService
-let fileWatcherService: FileWatcherService
 let popoutService: PopoutService
 let agentOrchestrator: AgentOrchestrator | null = null
 let processFeatureFlags: Readonly<FeatureFlags> | undefined
@@ -321,7 +319,6 @@ async function createWindow(): Promise<void> {
     ptyService = new PTYService(mainWindow)
     worktreeService = new WorktreeService()
     popoutService = new PopoutService(mainWindow)
-    fileWatcherService = new FileWatcherService(mainWindow, dbService)
 
   } catch (err) {
     console.error('[startup] Service initialization failed:', err)
@@ -346,7 +343,7 @@ async function createWindow(): Promise<void> {
     updateService.setBeforeInstall(prepareUpdateInstall)
     updateService.start()
   }
-  registerIPC(ptyService, dbService, worktreeService, fileWatcherService, updateService)
+  registerIPC(ptyService, dbService, worktreeService, updateService)
 
   // Start the agent orchestrator — handles scheduled runs, output capture, decisions
   if (getFeatureFlags(dbService).standaloneAgents && !agentOrchestrator) {
@@ -576,7 +573,7 @@ async function createWindow(): Promise<void> {
 
       // Recover orphaned worktree directories that lack DB session records
       try {
-        const services = { db: dbService, pty: ptyService, worktree: worktreeService, fileWatcher: fileWatcherService }
+        const services = { db: dbService, pty: ptyService, worktree: worktreeService }
         const allProjects = dbService.listProjects()
         for (const project of allProjects) {
           if (isShuttingDown) return
@@ -641,7 +638,7 @@ async function createWindow(): Promise<void> {
 
             const { setGlobalApiServer } = await import('./ipc/handlers')
             const server = new ApiServer(
-              { db: dbService, pty: ptyService, worktree: worktreeService, fileWatcher: fileWatcherService },
+              { db: dbService, pty: ptyService, worktree: worktreeService },
               { port, bindAddress, authToken }
             )
             if (isShuttingDown) return
@@ -782,7 +779,6 @@ app.on('window-all-closed', () => {
         rateLimitsWatcher.close()
         rateLimitsWatcher = null
       }
-      if (fileWatcherService) fileWatcherService.close()
 
       if (dbService) {
         try {

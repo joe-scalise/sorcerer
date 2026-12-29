@@ -27,7 +27,7 @@ const api = vi.hoisted(() => ({
 vi.mock('../../api/client', () => ({ getApi: () => api, get isElectron() { return api.desktop } }))
 vi.mock('../../hooks/useProjectActivity', () => ({
   readWorktreeStatus: async () => null,
-  useProjectActivity: () => ({ resumeHealthBySession: {}, providerSubAgentsBySession: {} })
+  useProjectActivity: () => ({ resumeHealthBySession: {} })
 }))
 vi.mock('../TerminalView', () => ({ TerminalView: ({ sessionId }: { sessionId: string }) => <div data-testid={`term-${sessionId}`} /> }))
 vi.mock('../ParticleCanvas', () => ({ ParticleCanvas: () => null }))

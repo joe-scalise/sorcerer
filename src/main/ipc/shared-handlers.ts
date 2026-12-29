@@ -16,7 +16,6 @@ import { DatabaseService } from '../services/database-service'
 import { getSorcererDataDir } from '../services/data-dir'
 import { projectPathKey } from '../services/project-path'
 import { WorktreeService } from '../services/worktree-service'
-import { FileWatcherService } from '../services/file-watcher-service'
 import { findProviderRunner, getProviderRunners, isDeprecatedProvider, requireProviderRunner, shouldSkipProviderUpdateChecks } from '../services/provider-runners'
 import type { ProviderSessionBackend } from '../services/provider-session-backend'
 import { getDefaultProviderId, listProviders as listProviderRegistry, refreshProviders as refreshProviderRegistry, resolveLaunchModel } from '../services/provider-registry'
@@ -28,7 +27,6 @@ export interface HandlerServices {
   db: DatabaseService
   pty: PTYService
   worktree: WorktreeService
-  fileWatcher: FileWatcherService
 }
 
 function workspaceContainsRuntime(worktreePath: string): boolean {
@@ -217,18 +215,6 @@ type ExternalSessionImportCandidate = {
   willCreateProject: boolean
 }
 
-export type ProviderSubAgent = {
-  threadId: string
-  parentThreadId: string
-  nickname: string | null
-  role: string | null
-  title: string
-  status: string
-  updatedAt: number | null
-  createdAt: number | null
-  depth: number
-}
-
 type CodexSessionIdentitySource =
   | 'stored'
   | 'live-output'
@@ -239,11 +225,6 @@ type CodexSessionIdentitySource =
 
 function normalizeTimestampForSort(timestamp: number | null | undefined): number {
   if (!timestamp) return 0
-  return timestamp > 10_000_000_000 ? timestamp : timestamp * 1000
-}
-
-function normalizeProviderTimestamp(timestamp: number | null | undefined): number | null {
-  if (!timestamp) return null
   return timestamp > 10_000_000_000 ? timestamp : timestamp * 1000
 }
 
@@ -1041,125 +1022,6 @@ export async function resolveCodexExitThreadIdentity(
   return {
     providerSessionId,
     source: session.provider_session_id ? 'resume-discovery' : 'cwd-recovery'
-  }
-}
-
-function parseCodexSubAgentSource(source: string | null | undefined): {
-  parentThreadId: string | null
-  depth: number
-  nickname: string | null
-  role: string | null
-} {
-  if (!source || source === 'cli') {
-    return { parentThreadId: null, depth: 0, nickname: null, role: null }
-  }
-
-  try {
-    const parsed = JSON.parse(source) as {
-      subagent?: {
-        thread_spawn?: {
-          parent_thread_id?: string
-          depth?: number
-          agent_nickname?: string | null
-          agent_role?: string | null
-        }
-      }
-    }
-    const spawn = parsed.subagent?.thread_spawn
-    return {
-      parentThreadId: typeof spawn?.parent_thread_id === 'string' ? spawn.parent_thread_id : null,
-      depth: typeof spawn?.depth === 'number' ? spawn.depth : 0,
-      nickname: typeof spawn?.agent_nickname === 'string' ? spawn.agent_nickname : null,
-      role: typeof spawn?.agent_role === 'string' ? spawn.agent_role : null
-    }
-  } catch {
-    return { parentThreadId: null, depth: 0, nickname: null, role: null }
-  }
-}
-
-export function resolveCodexSubAgentRow(row: {
-  id?: string
-  title?: string
-  edge_status?: string | null
-  updated_at?: number | null
-  created_at?: number | null
-  agent_nickname?: string | null
-  agent_role?: string | null
-  source?: string | null
-  parent_thread_id?: string | null
-}): ProviderSubAgent | null {
-  if (!row.id) return null
-
-  const parsedSource = parseCodexSubAgentSource(row.source)
-  const parentThreadId = row.parent_thread_id || parsedSource.parentThreadId
-  if (!parentThreadId) return null
-
-  return {
-    threadId: String(row.id),
-    parentThreadId: String(parentThreadId),
-    nickname: row.agent_nickname || parsedSource.nickname || null,
-    role: row.agent_role || parsedSource.role || null,
-    title: String(row.title || '').trim() || 'Codex sub-agent',
-    status: String(row.edge_status || 'active'),
-    updatedAt: normalizeProviderTimestamp(row.updated_at),
-    createdAt: normalizeProviderTimestamp(row.created_at),
-    depth: parsedSource.depth > 0 ? parsedSource.depth : 1
-  }
-}
-
-export async function listProviderSubAgents(
-  { db }: Pick<HandlerServices, 'db'>,
-  sessionId: string
-): Promise<ProviderSubAgent[]> {
-  const session = db.getSession(sessionId)
-  if (!session || session.provider !== 'codex') return []
-
-  const providerSessionId = session.provider_session_id as string | null | undefined
-  if (!providerSessionId) return []
-
-  const stateDb = await openReadableCodexStateDb()
-  if (!stateDb) return []
-
-  try {
-    const stmt = stateDb.prepare(`
-      SELECT
-        child.id,
-        child.title,
-        child.updated_at,
-        child.created_at,
-        child.agent_nickname,
-        child.agent_role,
-        child.source,
-        edge.parent_thread_id,
-        edge.status AS edge_status
-      FROM thread_spawn_edges edge
-      JOIN threads child ON child.id = edge.child_thread_id
-      WHERE edge.parent_thread_id = ?
-        AND child.archived = 0
-      ORDER BY child.updated_at DESC
-      LIMIT 50
-    `)
-
-    const results: ProviderSubAgent[] = []
-    for (const row of stmt.all(providerSessionId)) {
-      const parsed = resolveCodexSubAgentRow(row as {
-        id?: string
-        title?: string
-        edge_status?: string | null
-        updated_at?: number | null
-        created_at?: number | null
-        agent_nickname?: string | null
-        agent_role?: string | null
-        source?: string | null
-        parent_thread_id?: string | null
-      })
-      if (parsed) results.push(parsed)
-    }
-    return results
-  } catch {
-    return []
-  } finally {
-    stateDb.close()
   }
 }
 
@@ -2646,15 +2508,6 @@ async function resumeSessionProcess(
   return db.getSession(sessionId)
 }
 
-export function setSessionTeam(
-  { db }: HandlerServices,
-  sessionId: string,
-  teamName: string | null
-): any {
-  db.updateSession(sessionId, { team_name: teamName })
-  return db.getSession(sessionId)
-}
-
 export async function pushSessionBranch(
   { db, worktree }: HandlerServices,
   sessionId: string
@@ -3259,46 +3112,6 @@ export function terminalResize(
   rows: number
 ): void {
   pty.resize(sessionId, cols, rows)
-}
-
-// ── Team/agent monitoring handlers ──────────────────────────
-
-export function listTeams({ fileWatcher }: HandlerServices): any[] {
-  return fileWatcher.listTeams()
-}
-
-export function getTeamTasks(
-  { db, fileWatcher }: HandlerServices,
-  teamName: string
-): any[] {
-  // Gather tasks from team-name directory
-  const teamTasks = fileWatcher.getTeamTasks(teamName)
-  // Also gather tasks from session-ID and agent-ID directories linked to this team
-  const sessions = db.listSessions()
-  const linkedSessions = sessions.filter((s: any) => s.team_name === teamName)
-  const agents = db.listAgents()
-  const linkedAgents = agents.filter((a: any) => a.team_name === teamName)
-  const sessionTasks = [...linkedSessions, ...linkedAgents].flatMap((item: any) =>
-    fileWatcher.getTeamTasks(item.id)
-  )
-  // Merge, deduplicate by id, and filter out internal team-spawn tasks
-  const seen = new Set<string>()
-  const merged: any[] = []
-  for (const t of [...teamTasks, ...sessionTasks]) {
-    if (seen.has(t.id)) continue
-    seen.add(t.id)
-    if (t.metadata?._internal) continue
-    merged.push(t)
-  }
-  return merged
-}
-
-export function getTeamInbox(
-  { fileWatcher }: HandlerServices,
-  teamName: string,
-  agentName: string
-): any[] {
-  return fileWatcher.getTeamInbox(teamName, agentName)
 }
 
 // ── Settings handlers ───────────────────────────────────────

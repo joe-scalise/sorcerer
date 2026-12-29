@@ -51,9 +51,6 @@ vi.mock('../../stores/useProjectStore', () => ({
 vi.mock('../../stores/useAgentStore', () => ({
   useAgentStore: { getState: () => ({ loadAgentGroups: async () => {}, groups: [], updateAgentInStore: vi.fn() }) }
 }))
-vi.mock('../../stores/useTeamStore', () => ({
-  useTeamStore: { getState: () => ({ loadTeams: async () => {}, loadTasks: async () => {} }) }
-}))
 vi.mock('../../stores/useQuickNotesStore', () => ({
   useQuickNotesStore: { getState: () => ({ loadNotePanels: async () => {} }) }
 }))
@@ -61,7 +58,6 @@ vi.mock('../../api/client', () => ({
   getApi: () => ({
     system: { platform: 'win32' },
     settings: { get: async () => undefined },
-    teams: { onUpdate: unsub, onSessionLinked: unsub },
     popout: { onSessionUpdated: unsub, onOpened: unsub, onClosed: unsub },
     terminal: { onAgentRestarted: unsub, onAgentRunComplete: unsub, onResumeFailed: unsub },
     remote: { remoteSessionIds: async () => [] }

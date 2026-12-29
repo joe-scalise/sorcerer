@@ -36,7 +36,7 @@ interface AuthenticatedUpgradeRequest extends http.IncomingMessage {
 
 /**
  * WebSocketHandler — multiplexed WebSocket server for streaming terminal I/O
- * and file-watcher events to remote clients.
+ * to remote clients.
  *
  * Protocol:
  *
@@ -49,12 +49,11 @@ interface AuthenticatedUpgradeRequest extends http.IncomingMessage {
  * Server → Client (push, only to subscribed clients):
  *   { channel: "terminal:data:<sessionId>", data }
  *   { channel: "terminal:exit:<sessionId>", exitCode }
- *   { channel: "filewatcher:<event>",       ...payload }
  *
- * Design note: This handler does NOT hook into PTYService/FileWatcherService
- * listeners directly, because those services only support a single listener
- * each. Instead, the ApiServer registers the single listener and forwards
- * data here via the public broadcast*() methods.
+ * Design note: This handler does NOT hook into PTYService listeners directly,
+ * because PTYService only supports a single listener. Instead, the ApiServer
+ * registers the single listener and forwards data here via the public
+ * broadcast*() methods.
  */
 export class WebSocketHandler {
   private wss: WebSocketServer
@@ -262,15 +261,6 @@ export class WebSocketHandler {
    */
   broadcastTerminalExit(sessionId: string, exitCode: number): void {
     this.broadcast(`terminal:exit:${sessionId}`, { exitCode })
-  }
-
-  /**
-   * Broadcast a file-watcher event to all clients subscribed to that channel.
-   * @param event - The event name suffix (e.g. "teams-update", "tasks-update", "session-linked")
-   * @param data - The event payload
-   */
-  broadcastFileWatcherEvent(event: string, data: Record<string, any>): void {
-    this.broadcast(`filewatcher:${event}`, data)
   }
 
   // ── Internal helpers ─────────────────────────────────────

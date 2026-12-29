@@ -25,7 +25,7 @@ vi.mock('../../api/client', () => ({ getApi: () => api, get isElectron() { retur
 vi.mock('../Updates', () => ({ SidebarUpdate: () => null, UpdateActions: () => null, UpdateSummary: () => null }))
 vi.mock('../../hooks/useProjectActivity', () => ({
   readWorktreeStatus: async () => null,
-  useProjectActivity: () => ({ resumeHealthBySession: {}, providerSubAgentsBySession: {} })
+  useProjectActivity: () => ({ resumeHealthBySession: {} })
 }))
 
 let host: HTMLDivElement

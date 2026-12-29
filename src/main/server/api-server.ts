@@ -34,9 +34,7 @@ import {
   resumeSession,
   getSessionResumeHealth,
   getSessionResumeHealthBatch,
-  listProviderSubAgents,
   getSessionDiagnostics,
-  setSessionTeam,
   pushSessionBranch,
   checkDeleteSafety,
   getSessionGitStatus,
@@ -51,9 +49,6 @@ import {
   restartAgent,
   createAgentQuickTerminal,
   killAgent,
-  listTeams,
-  getTeamTasks,
-  getTeamInbox,
   getSetting,
   setSetting,
   listProviders,
@@ -198,11 +193,6 @@ export class ApiServer {
       this.scrollback.remove(sessionId)
     }
     this.services.pty.onExit(this._ptyExitListener)
-
-    // Hook into file watcher events → broadcast to WS clients
-    this.services.fileWatcher.onEvent((event, data) => {
-      this.wsHandler?.broadcastFileWatcherEvent(event, data)
-    })
 
     await new Promise<void>((resolve, reject) => {
       this.httpServer!.once('error', reject)
@@ -428,12 +418,9 @@ export class ApiServer {
       'session:resume': (sessionId: string) => resumeSession(s, sessionId),
       'session:resume-health': (sessionId: string) => getSessionResumeHealth(s, sessionId),
       'session:resume-health-batch': (sessionIds: unknown, mode?: unknown) => getSessionResumeHealthBatch(s, sessionIds, mode),
-      'session:list-provider-subagents': (sessionId: string) => listProviderSubAgents(s, sessionId),
       'session:diagnostics': (sessionId: string) => getSessionDiagnostics(s, sessionId),
       'session:scan-imports': (projectId?: string) => scanImportableSessions(s, projectId),
       'session:import': (candidateIds: string[]) => importExternalSessions(s, candidateIds),
-      'session:set-team': (sessionId: string, teamName: string | null) =>
-        setSessionTeam(s, sessionId, teamName),
       'session:push-branch': (sessionId: string) => pushSessionBranch(s, sessionId),
       'session:check-delete-safety': (sessionId: string) => checkDeleteSafety(s, sessionId),
       'session:git-status': (sessionId: string) => getSessionGitStatus(s, sessionId),
@@ -468,11 +455,6 @@ export class ApiServer {
       'agent:set-remote-control': (agentId: string, enabled: boolean) =>
         setAgentRemoteControl(s, agentId, enabled),
       'agent:create-quick-terminal': (agentId: string) => createAgentQuickTerminal(s, agentId),
-
-      // Teams
-      'teams:list': () => listTeams(s),
-      'teams:tasks': (teamName: string) => getTeamTasks(s, teamName),
-      'teams:inbox': (teamName: string, agentName: string) => getTeamInbox(s, teamName, agentName),
 
       'inbox:list': () => listInboxItems(s),
       'inbox:create': (input: InboxCreateInput) => createInboxItem(s, input),

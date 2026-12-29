@@ -21,7 +21,7 @@ beforeEach(async () => {
   await db.ensureReady()
   server = new ApiServer({
     db, pty: { onOutput: vi.fn(), onExit: vi.fn(), removeOutputListener: vi.fn(), removeExitListener: vi.fn() },
-    fileWatcher: { onEvent: vi.fn() }, worktree: {}
+    worktree: {}
   } as any, { port: 0, bindAddress: '127.0.0.1', authToken: token })
   await server.start()
   port = (server.getHttpServer()!.address() as { port: number }).port

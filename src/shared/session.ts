@@ -11,7 +11,6 @@ export interface Session {
   type?: 'session' | 'quick-terminal'
   parent_session_id?: string | null
   agentId?: string
-  team_name?: string | null
   bypass_permissions?: number
   remote_control?: number
   pid?: number | null

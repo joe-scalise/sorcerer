@@ -87,18 +87,6 @@ const api = {
       lastExitCode: number | null
       lastExitedAt: number | null
     } | null>,
-    listProviderSubAgents: (sessionId: string) => ipcRenderer.invoke('session:list-provider-subagents', sessionId) as Promise<Array<{
-      threadId: string
-      parentThreadId: string
-      nickname: string | null
-      role: string | null
-      title: string
-      status: string
-      updatedAt: number | null
-      createdAt: number | null
-      depth: number
-    }>>,
-    setTeam: (sessionId: string, teamName: string | null) => ipcRenderer.invoke('session:set-team', sessionId, teamName),
     gitStatus: (sessionId: string) => ipcRenderer.invoke('session:git-status', sessionId),
     divergence: (sessionId: string) => ipcRenderer.invoke('session:divergence', sessionId) as Promise<{ behind: number; ahead: number } | null>,
     checkDeleteSafety: (sessionId: string) => ipcRenderer.invoke('session:check-delete-safety', sessionId),
@@ -185,27 +173,6 @@ const api = {
       const handler = (_event: any, agentId: string, agentName: string, preview: string, level: string) => callback(agentId, agentName, preview, level)
       ipcRenderer.on('agent:run-complete', handler)
       return () => { ipcRenderer.removeListener('agent:run-complete', handler) }
-    }
-  },
-
-  teams: {
-    list: () => ipcRenderer.invoke('teams:list'),
-    getTasks: (teamName: string) => ipcRenderer.invoke('teams:tasks', teamName),
-    getInbox: (teamName: string, agentName: string) => ipcRenderer.invoke('teams:inbox', teamName, agentName),
-    onUpdate: (callback: (data: any) => void) => {
-      const teamsHandler = (_event: any, data: any) => callback({ type: 'teams', ...data })
-      const tasksHandler = (_event: any, data: any) => callback({ type: 'tasks', ...data })
-      ipcRenderer.on('filewatcher:teams-update', teamsHandler)
-      ipcRenderer.on('filewatcher:tasks-update', tasksHandler)
-      return () => {
-        ipcRenderer.removeListener('filewatcher:teams-update', teamsHandler)
-        ipcRenderer.removeListener('filewatcher:tasks-update', tasksHandler)
-      }
-    },
-    onSessionLinked: (callback: (data: { sessionId: string; teamName: string | null }) => void) => {
-      const handler = (_event: any, data: any) => callback(data)
-      ipcRenderer.on('filewatcher:session-linked', handler)
-      return () => ipcRenderer.removeListener('filewatcher:session-linked', handler)
     }
   },
 

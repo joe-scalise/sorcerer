@@ -5,18 +5,14 @@ import { shareResumeChecks, forgetResumeChecks } from '../stores/useResumeChecks
 import { useProjectStore } from '../stores/useProjectStore'
 import { useSessionStore } from '../stores/useSessionStore'
 import { useUIStore, getAllSessionIds, findLeafBySession } from '../stores/useUIStore'
-import { useTeamStore } from '../stores/useTeamStore'
-import { ChevronIcon, TerminalIcon, ShellPromptIcon, UserIcon, MoreHorizontalIcon, NotesIcon, WifiIcon, ChevronsCollapseIcon, ChevronsExpandIcon, PlusIcon, AlertTriangleIcon, BotIcon, FolderPlusIcon } from './icons'
+import { ChevronIcon, TerminalIcon, ShellPromptIcon, MoreHorizontalIcon, NotesIcon, WifiIcon, ChevronsCollapseIcon, ChevronsExpandIcon, PlusIcon, AlertTriangleIcon, FolderPlusIcon } from './icons'
 import { useQuickNotesStore } from '../stores/useQuickNotesStore'
 import { StatusDot } from './StatusDot'
 import { Tooltip } from './Tooltip'
-import type { Project, ProjectGroup, ProviderSubAgent, Session, SessionResumeHealth, TeamMember, TaskData } from '../types'
+import type { Project, ProjectGroup, Session, SessionResumeHealth } from '../types'
 import { assignPanelToPopoutTarget } from '../utils/popoutSelection'
 import { getOrderedTopLevelKeys } from '../utils/projectOrdering'
 import { sameLocalPath } from '../../../shared/worktree-branch'
-
-const PROVIDER_SUBAGENT_ACTIVE_MS = 90_000
-const PROVIDER_SUBAGENT_EXPIRE_MS = 2 * 60_000
 
 function renderSessionChangeSummary(status: { added: number; deleted: number } | null): ReactNode {
   if (!status || (status.added === 0 && status.deleted === 0)) return null
@@ -62,69 +58,6 @@ function getResumeStateLabel(session: Session, resumeHealth?: SessionResumeHealt
     return session.resume_reason || 'This provider is restart-only in Sorcerer right now.'
   }
   return null
-}
-
-function formatProviderActivityTime(timestamp: number | null): string {
-  if (!timestamp) return 'recently'
-  const diffMs = Date.now() - timestamp
-  const diffSeconds = Math.max(0, Math.floor(diffMs / 1000))
-  if (diffSeconds < 10) return 'just now'
-  if (diffSeconds < 60) return `${diffSeconds}s ago`
-  const diffMinutes = Math.floor(diffSeconds / 60)
-  if (diffMinutes < 60) return `${diffMinutes}m ago`
-  const diffHours = Math.floor(diffMinutes / 60)
-  if (diffHours < 24) return `${diffHours}h ago`
-  return `${Math.floor(diffHours / 24)}d ago`
-}
-
-function getProviderSubAgentVisualState(subAgent: ProviderSubAgent): 'active' | 'done' | 'expired' {
-  const referenceTime = subAgent.updatedAt || subAgent.createdAt
-  if (!referenceTime) return 'active'
-
-  const ageMs = Date.now() - referenceTime
-  if (ageMs <= PROVIDER_SUBAGENT_ACTIVE_MS) return 'active'
-  if (ageMs <= PROVIDER_SUBAGENT_EXPIRE_MS) return 'done'
-  return 'expired'
-}
-
-function getVisibleProviderSubAgents(subAgents: ProviderSubAgent[]): ProviderSubAgent[] {
-  return subAgents.filter((subAgent) => getProviderSubAgentVisualState(subAgent) !== 'expired')
-}
-
-function TaskItem({ task }: { task: TaskData }) {
-  const statusIcon = task.status === 'completed' ? 'completed'
-    : task.status === 'in_progress' ? 'active'
-    : 'idle'
-  return (
-    <div className="tree-item tree-task">
-      <StatusDot status={statusIcon} />
-      <span className="tree-label tree-task-label">
-        {task.activeForm || task.subject}
-      </span>
-    </div>
-  )
-}
-
-function TeammateItem({ member, tasks, staggerClass }: { member: TeamMember; tasks: TaskData[]; staggerClass?: string }) {
-  // Tasks owned by this member
-  const memberTasks = tasks.filter((t) => t.owner === member.name && t.status !== 'completed')
-  const activeTask = memberTasks.find((t) => t.status === 'in_progress')
-
-  return (
-    <div className={`tree-teammate-group ${staggerClass || ''}`}>
-      <div className="tree-item tree-teammate">
-        <UserIcon className="tree-icon" />
-        <span className="tree-label">{member.name}</span>
-        {member.agentType && <span className="teammate-badge">{member.agentType}</span>}
-        <StatusDot status={(member.status as string) || 'idle'} />
-      </div>
-      {activeTask && (
-        <div className="tree-teammate-task">
-          <span className="tree-task-label">{activeTask.activeForm || activeTask.subject}</span>
-        </div>
-      )}
-    </div>
-  )
 }
 
 function ChildQTItem({
@@ -267,56 +200,13 @@ function ChildNotesItem({
   )
 }
 
-function ProviderSubAgentItem({
-  subAgent,
-  parentSessionId,
-}: {
-  subAgent: ProviderSubAgent
-  parentSessionId: string
-}) {
-  const { setActiveSession } = useSessionStore()
-  const visualState = getProviderSubAgentVisualState(subAgent)
-
-  const activityLabel = formatProviderActivityTime(subAgent.updatedAt || subAgent.createdAt)
-  const summary = [
-    subAgent.nickname || subAgent.role || 'Codex sub-agent',
-    subAgent.role ? `Role: ${subAgent.role}` : null,
-    visualState === 'done' ? `Completed ${activityLabel}` : `Updated ${activityLabel}`
-  ].filter(Boolean).join(' • ')
-
-  return (
-    <Tooltip label={summary}>
-      <div
-        className={`tree-item tree-subagent tree-subagent--${visualState}`}
-        onClick={() => setActiveSession(parentSessionId)}
-      >
-        <div className={`tree-subagent-dot tree-subagent-dot--${visualState}`} />
-        <BotIcon className="tree-icon tree-icon--subagent" />
-        <div className="tree-subagent-copy">
-          <span className="tree-label tree-subagent-title">
-            {subAgent.nickname || subAgent.title}
-          </span>
-          <span className="tree-subagent-meta">
-            <span className="tree-subagent-provider">codex</span>
-            {subAgent.role ? <span>{subAgent.role}</span> : null}
-            {visualState === 'done' ? <span className="tree-subagent-state">done</span> : null}
-            <span className="tree-subagent-updated">{activityLabel}</span>
-          </span>
-        </div>
-      </div>
-    </Tooltip>
-  )
-}
-
 // Keep absent children referentially stable so a selection change only
 // renders the old and new session rows.
 const noTerminals: Session[] = []
-const noSubAgents: ProviderSubAgent[] = []
 
 interface SessionItemProps {
   session: Session
   childQTs: Session[]
-  providerSubAgents: ProviderSubAgent[]
   isActive: boolean
   staggerClass?: string
   projectPath: string
@@ -354,7 +244,7 @@ const SessionItem = memo(function SessionItem({ visible, ...props }: SessionItem
 })
 
 const SessionRow = memo(function SessionRow({
-  session, childQTs, providerSubAgents, isActive, staggerClass, projectPath, resumeHealth,
+  session, childQTs, isActive, staggerClass, projectPath, resumeHealth,
   divergence, changeSummary, scrollToActive
 }: SessionItemProps & {
   scrollToActive: boolean
@@ -371,7 +261,6 @@ const SessionRow = memo(function SessionRow({
   const remote = useUIStore(s => s.remoteSessionIds.has(session.id))
   const popped = useUIStore(s => s.poppedOutSessionIds.has(session.id))
   const showProviderBadges = useUIStore(s => s.showProviderBadges)
-  const { teams, tasksByTeam } = useTeamStore()
   const isMainRepo = sameLocalPath(session.worktree_path, projectPath)
   const mainRepoTitle = isMainRepo && session.branch ? `Main repository checkout on ${session.branch}` : undefined
   const itemRef = useRef<HTMLDivElement>(null)
@@ -379,19 +268,7 @@ const SessionRow = memo(function SessionRow({
   // Quick notes panel open?
   const hasNotesPanel = useQuickNotesStore((s) => s.openNotePanels.has(session.id))
   const hasSavedNotes = useQuickNotesStore((s) => s.savedNotes.has(session.id))
-  const visibleProviderSubAgents = getVisibleProviderSubAgents(providerSubAgents)
-  const activeProviderSubAgentCount = visibleProviderSubAgents.filter((subAgent) =>
-    getProviderSubAgentVisualState(subAgent) === 'active'
-  ).length
-
-  // Team members and tasks for this session
-  const team = session.team_name ? teams.find((t) => t.name === session.team_name) : undefined
-  const hasTeammates = (team?.members.length ?? 0) > 0
-  const hasChildren = childQTs.length > 0 || visibleProviderSubAgents.length > 0 || hasTeammates || hasNotesPanel
-  const tasks = session.team_name ? (tasksByTeam[session.team_name] || []) : []
-  const totalTaskCount = tasks.length
-  const completedTaskCount = tasks.filter((t) => t.status === 'completed').length
-  const pendingTaskCount = totalTaskCount - completedTaskCount
+  const hasChildren = childQTs.length > 0 || hasNotesPanel
 
   // Is this session in the split view but not the focused one?
   const splitIds = splitRoot ? getAllSessionIds(splitRoot) : []
@@ -535,19 +412,6 @@ const SessionRow = memo(function SessionRow({
                     </span>
                   </Tooltip>
                 )}
-                {visibleProviderSubAgents.length > 0 && (
-                  <Tooltip
-                    label={
-                      activeProviderSubAgentCount > 0
-                        ? `${activeProviderSubAgentCount} active Codex sub-agent${activeProviderSubAgentCount !== 1 ? 's' : ''}, ${visibleProviderSubAgents.length} visible total`
-                        : `${visibleProviderSubAgents.length} recent Codex sub-agent${visibleProviderSubAgents.length !== 1 ? 's' : ''}`
-                    }
-                  >
-                    <span className={`tree-subagent-summary ${activeProviderSubAgentCount > 0 ? 'tree-subagent-summary--active' : ''}`}>
-                      {activeProviderSubAgentCount > 0 ? `${activeProviderSubAgentCount} active` : `${visibleProviderSubAgents.length} recent`}
-                    </span>
-                  </Tooltip>
-                )}
                 {!resumeHealth?.canResume && formatResumeWarning(resumeHealth) && (
                   <Tooltip label={formatResumeWarning(resumeHealth)!}>
                     <span className="tree-resume-warning" aria-label="Resume warning">
@@ -609,31 +473,6 @@ const SessionRow = memo(function SessionRow({
                 isActive={qt.id === activeSessionId}
               />
             ))}
-            {visibleProviderSubAgents.map((subAgent) => (
-              <ProviderSubAgentItem
-                key={subAgent.threadId}
-                subAgent={subAgent}
-                parentSessionId={session.id}
-              />
-            ))}
-            {hasTeammates && team && team.members.map((member, i) => (
-              <TeammateItem
-                key={member.name}
-                member={member}
-                tasks={tasks}
-                staggerClass={`stagger-${Math.min(i + 7, 10)}`}
-              />
-            ))}
-            {tasks.length > 0 && (
-              <>
-                <div className="tree-team-summary">
-                  {completedTaskCount}/{totalTaskCount} tasks done
-                </div>
-                {tasks.map((task) => (
-                  <TaskItem key={task.id} task={task} />
-                ))}
-              </>
-            )}
           </div>
         </div>
       )}
@@ -701,7 +540,7 @@ function ProjectItem({
   }, [activeSessionId, archivedSelected])
   const visibleSessions = useMemo(() => archiveOpen && isExpanded
     ? projectSessions : projectSessions.filter(s => s.status !== 'archived'), [projectSessions, archiveOpen, isExpanded])
-  const { resumeHealthBySession, providerSubAgentsBySession } = useProjectActivity(visibleSessions, treeVisible, isExpanded)
+  const { resumeHealthBySession } = useProjectActivity(visibleSessions, treeVisible, isExpanded)
 
   useEffect(() => shareResumeChecks(project.id, resumeHealthBySession), [project.id, resumeHealthBySession])
   useEffect(() => () => forgetResumeChecks(project.id), [project.id])
@@ -866,7 +705,6 @@ function ProjectItem({
                 key={session.id}
                 session={session}
                 childQTs={childQTMap.get(session.id) || noTerminals}
-                providerSubAgents={providerSubAgentsBySession[session.id] || noSubAgents}
                 isActive={session.id === activeSessionId}
                 staggerClass={`stagger-${Math.min(i + 6, 10)}`}
                 projectPath={project.path}
@@ -886,7 +724,6 @@ function ProjectItem({
                     key={session.id}
                     session={session}
                     childQTs={noTerminals}
-                    providerSubAgents={noSubAgents}
                     isActive={session.id === activeSessionId}
                     staggerClass={`stagger-${Math.min(i + 8, 10)}`}
                     projectPath={project.path}

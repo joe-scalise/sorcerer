@@ -42,7 +42,7 @@ Before implementing ANY feature, ask: **"Does this help someone orchestrate AI c
 
 ## Architecture
 
-- **Main process:** src/main/ — PTYService, DatabaseService, WorktreeService, FileWatcherService
+- **Main process:** src/main/ — PTYService, DatabaseService, WorktreeService
 - **Preload:** src/preload/index.ts — context bridge exposing window.sorcerer API
 - **Renderer:** src/renderer/ — React components, Zustand stores, styles
 - **IPC handlers:** src/main/ipc/handlers.ts and shared-handlers.ts

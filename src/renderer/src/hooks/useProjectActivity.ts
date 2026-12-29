@@ -1,7 +1,7 @@
 import { MAX_RESUME_HEALTH_BATCH } from '../../../shared/resume-health'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { getApi } from '../api/client'
-import type { ProviderSubAgent, Session, SessionResumeHealth } from '../types'
+import type { Session, SessionResumeHealth } from '../types'
 
 type GitStatus = ReturnType<ReturnType<typeof getApi>['session']['gitStatus']>
 const pendingGit = new Map<string, GitStatus>()
@@ -73,11 +73,7 @@ function useSessionQueries<T>(queries: Query[], enabled: boolean, read: (id: str
         const current = entry
         current.pending ??= read(id)
         changed.push(current.pending.then(value => {
-          // Empty subagent lists are common. Active rows still need their
-          // age labels refreshed, even when the server data is unchanged.
-          if (Array.isArray(value)) {
-            if (!value.length && !(Array.isArray(current.value) && current.value.length)) return
-          } else if (JSON.stringify(current.value) === JSON.stringify(value)) return
+          if (JSON.stringify(current.value) === JSON.stringify(value)) return
           current.value = value
           dirty.current = true
         }).catch(() => {
@@ -146,11 +142,8 @@ function readHealth(id: string): Promise<SessionResumeHealth> {
   })
 }
 
-const readAgents = (id: string) => getApi().session.listProviderSubAgents(id)
-
 function projectQueries(sessions: Session[], expanded: boolean) {
   const health: Query[] = []
-  const agents: Query[] = []
   // Direct sessions sharing a directory affect one another's recovery safety.
   const cwdCounts = new Map<string, number>()
   for (const s of sessions) {
@@ -160,8 +153,7 @@ function projectQueries(sessions: Session[], expanded: boolean) {
   }
   for (const s of sessions) {
     if (s.type === 'quick-terminal' || (s.status === 'archived' && !expanded)) continue
-    const codex = s.provider === 'codex'
-    const capturesIdentity = codex || s.provider === 'antigravity'
+    const capturesIdentity = s.provider === 'codex' || s.provider === 'antigravity'
     health.push({
       id: s.id,
       key: JSON.stringify([s.status, s.provider, s.pid, s.started_at, s.last_exited_at, s.worktree_path,
@@ -170,20 +162,12 @@ function projectQueries(sessions: Session[], expanded: boolean) {
         (!s.provider || s.provider === 'claude') && (cwdCounts.get(s.worktree_path) ?? 0) > (s.status === 'archived' ? 0 : 1)]),
       interval: capturesIdentity && s.status !== 'archived' && s.resume_status === 'launching' ? 5000 : undefined
     })
-    if (codex && s.status !== 'archived' && s.provider_session_id) {
-      agents.push({
-        id: s.id,
-        key: JSON.stringify([s.provider_session_id, s.status, s.provider_session_captured_at]),
-        interval: 15000
-      })
-    }
   }
-  return { health, agents }
+  return health
 }
 
 export function useProjectActivity(sessions: Session[], visible: boolean, expanded: boolean) {
-  const { health, agents } = useMemo(() => projectQueries(sessions, expanded), [sessions, expanded])
+  const health = useMemo(() => projectQueries(sessions, expanded), [sessions, expanded])
   const resumeHealthBySession = useSessionQueries<SessionResumeHealth>(health, visible, readHealth)
-  const providerSubAgentsBySession = useSessionQueries<ProviderSubAgent[]>(agents, visible && expanded, readAgents)
-  return { resumeHealthBySession, providerSubAgentsBySession }
+  return { resumeHealthBySession }
 }

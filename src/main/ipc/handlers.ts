@@ -14,7 +14,6 @@ import { PTYService } from '../services/pty-service'
 import { DatabaseService } from '../services/database-service'
 import { getSorcererDataDir } from '../services/data-dir'
 import { WorktreeService } from '../services/worktree-service'
-import { FileWatcherService } from '../services/file-watcher-service'
 import { persistTerminalLaunch } from '../services/terminal-launch'
 import { isExternalWebUrl } from '../window-security'
 import { resolveDirectChildDir } from '../services/path-safety'
@@ -39,7 +38,6 @@ import {
   deleteSession,
   restartSession,
   resumeSession,
-  setSessionTeam,
   pushSessionBranch,
   checkDeleteSafety,
   getSessionGitStatus,
@@ -56,9 +54,6 @@ import {
   killAgent,
   terminalWrite,
   terminalResize,
-  listTeams,
-  getTeamTasks,
-  getTeamInbox,
   getSetting,
   setSetting,
   listProviders,
@@ -72,7 +67,6 @@ import {
   getSessionResumeHealth,
   getSessionResumeHealthBatch,
   getSessionDiagnostics,
-  listProviderSubAgents,
   loadQuickNote,
   saveQuickNote,
   deleteQuickNote,
@@ -120,14 +114,12 @@ export function registerIPC(
   ptyService: PTYService,
   dbService: DatabaseService,
   worktreeService: WorktreeService,
-  fileWatcherService: FileWatcherService,
   updateService?: UpdateService
 ): void {
   const services: HandlerServices = {
     db: dbService,
     pty: ptyService,
-    worktree: worktreeService,
-    fileWatcher: fileWatcherService
+    worktree: worktreeService
   }
 
   getFeatureFlags(dbService)
@@ -486,10 +478,6 @@ export function registerIPC(
     return getSessionDiagnostics(services, sessionId)
   })
 
-  ipcMain.handle('session:list-provider-subagents', (_event, sessionId: string) => {
-    return listProviderSubAgents(services, sessionId)
-  })
-
   ipcMain.handle('session:scan-imports', (_event, projectId?: string) => {
     return scanImportableSessions(services, projectId)
   })
@@ -507,10 +495,6 @@ export function registerIPC(
       : (dbService.getProject(session.project_id as string)?.path as string)
     if (!cwd) return false
     return hasClaudeConversation(cwd)
-  })
-
-  ipcMain.handle('session:set-team', (_event, sessionId: string, teamName: string | null) => {
-    return setSessionTeam(services, sessionId, teamName)
   })
 
   ipcMain.handle('session:push-branch', async (_event, sessionId: string) => {
@@ -694,20 +678,6 @@ export function registerIPC(
 
   ipcMain.on('terminal:resize', (_event, sessionId: string, cols: number, rows: number) => {
     terminalResize(services, sessionId, cols, rows)
-  })
-
-  // ── Team/agent monitoring ───────────────────────────────────
-
-  ipcMain.handle('teams:list', () => {
-    return listTeams(services)
-  })
-
-  ipcMain.handle('teams:tasks', (_event, teamName: string) => {
-    return getTeamTasks(services, teamName)
-  })
-
-  ipcMain.handle('teams:inbox', (_event, teamName: string, agentName: string) => {
-    return getTeamInbox(services, teamName, agentName)
   })
 
   // ── Settings ────────────────────────────────────────────────

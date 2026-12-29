@@ -25,7 +25,6 @@ import { useSessionStore } from './stores/useSessionStore'
 import { useAgentStore } from './stores/useAgentStore'
 import { getFeatures } from './features'
 import { useWorkspaceRestore } from './hooks/useWorkspaceRestore'
-import { useTeamStore } from './stores/useTeamStore'
 import { useQuickNotesStore } from './stores/useQuickNotesStore'
 import { useToastStore } from './stores/useToastStore'
 import { clampSpotlightBlur, useUIStore } from './stores/useUIStore'
@@ -73,27 +72,12 @@ export function App() {
   }, [needsResumeRefresh])
 
   useEffect(() => {
-    if (workspace.status !== 'ready') return
-    // Teams auto-link against the session inventory.
-    void useTeamStore.getState().loadTeams().then(() => {
-      const { sessions } = useSessionStore.getState()
-      const { expandedSessions } = useUIStore.getState()
-      const next = new Set(expandedSessions)
-      for (const session of sessions) {
-        if (session.team_name) next.add(session.id)
-      }
-      if (next.size !== expandedSessions.size) useUIStore.setState({ expandedSessions: next })
-    })
-  }, [workspace.status])
-
-  useEffect(() => {
     // Set platform class on <html> for OS-specific CSS (e.g. macOS traffic lights)
     const platform = getApi().system.platform
     if (platform) document.documentElement.dataset.platform = platform
 
     const { loadProjects, loadGroups } = useProjectStore.getState()
     const { loadAgentGroups } = useAgentStore.getState()
-    const { loadTeams, loadTasks } = useTeamStore.getState()
 
     // Load all data on mount
     const agentGroupsPromise = (getFeatures().standaloneAgents ? loadAgentGroups() : Promise.resolve()).then(() => {
@@ -132,29 +116,6 @@ export function App() {
     })
     void Promise.all([agentGroupsPromise, groupsPromise, quickNotesPromise, projectsPromise]).catch((error) => {
       console.error('Could not load sidebar metadata:', error)
-    })
-
-    // Subscribe to file watcher for team/task updates
-    const unsub = getApi().teams.onUpdate((data: any) => {
-      if (data.type === 'teams') {
-        loadTeams()
-      } else if (data.type === 'tasks' && data.teamName) {
-        loadTasks(data.teamName)
-      }
-    })
-
-    // Subscribe to session-team auto-linking
-    const unsubLink = getApi().teams.onSessionLinked((data: { sessionId: string; teamName: string | null }) => {
-      useSessionStore.getState().updateSessionInStore(data.sessionId, { team_name: data.teamName })
-      // Auto-expand the session in the sidebar when a team is linked
-      if (data.teamName) {
-        const { expandedSessions } = useUIStore.getState()
-        if (!expandedSessions.has(data.sessionId)) {
-          const next = new Set(expandedSessions)
-          next.add(data.sessionId)
-          useUIStore.setState({ expandedSessions: next })
-        }
-      }
     })
 
     // Include the exit code, recovery state and new run identity in Workspace.
@@ -314,8 +275,6 @@ export function App() {
     document.addEventListener('visibilitychange', handleVisibilityChange)
 
     return () => {
-      unsub()
-      unsubLink()
       unsubPopout()
       unsubPopoutOpened()
       unsubPopoutClosed()

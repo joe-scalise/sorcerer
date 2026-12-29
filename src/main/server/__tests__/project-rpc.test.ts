@@ -34,9 +34,9 @@ beforeEach(async () => {
   await db.ensureReady()
   const services = {
     db, pty: { isRunning: () => false, onOutput: vi.fn(), onExit: vi.fn(), removeOutputListener: vi.fn(), removeExitListener: vi.fn() },
-    fileWatcher: { onEvent: vi.fn() }, worktree: {}
+    worktree: {}
   } as unknown as HandlerServices
-  registerIPC(services.pty, services.db, services.worktree, services.fileWatcher)
+  registerIPC(services.pty, services.db, services.worktree)
   server = new ApiServer(services, { port: 0, bindAddress: '127.0.0.1', authToken: token })
   await server.start()
   const { port } = server.getHttpServer()!.address() as { port: number }
@@ -75,14 +75,13 @@ it('mounts shared terminal subscriptions and selects sessions without a desktop 
   expect(request).toHaveBeenCalledOnce()
 })
 
-it('uses the desktop sidebar checks for remote subagents and batched recovery', async () => {
+it('uses batched desktop recovery checks over remote', async () => {
   const ids = ['missing', 'also-missing']
   const request = vi.spyOn(globalThis, 'fetch')
   const checks = await remote.session.resumeHealthBatch(ids)
   expect(request).toHaveBeenCalledOnce()
   expect(checks).toEqual(await ipc('session:resume-health-batch', ids))
   expect(checks).toHaveLength(2)
-  await expect(remote.session.listProviderSubAgents(ids[0])).resolves.toEqual([])
 })
 
 it('requests strict group checks over desktop and browser without changing ordinary resume checks', async () => {

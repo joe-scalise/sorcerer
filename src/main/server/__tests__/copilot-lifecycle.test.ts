@@ -41,7 +41,7 @@ beforeEach(() => {
     updateAgent: (_id: string, updates: any) => Object.assign(agent, updates)
   }
   pty = { spawn: vi.fn(), getPid: () => 123, isRunning: () => false, kill: vi.fn(), killSessionAndWait: vi.fn(), scrollback: { getScrollback: () => '' } }
-  services = { db, pty, worktree: {}, fileWatcher: {} } as HandlerServices
+  services = { db, pty, worktree: {} } as HandlerServices
 })
 afterEach(() => {
   vi.unstubAllEnvs()

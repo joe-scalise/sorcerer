@@ -4,15 +4,12 @@ import type { InboxCreateInput, InboxUpdateInput, InboxItem } from '../../../sha
 import type { NotepadCreateInput, NotepadNote, NotepadUpdateInput } from '../../../shared/notepad'
 
 /**
- * Multiplexed WebSocket for streaming channels (terminal I/O, file-watcher events).
+ * Multiplexed WebSocket for streaming channels (terminal I/O).
  *
  * Protocol: JSON frames with shape { channel, ...payload }
  * Channels:
  *   "terminal:data:<sessionId>"  -> { data: string }
  *   "terminal:exit:<sessionId>"  -> { exitCode: number }
- *   "filewatcher:teams-update"   -> forwarded payload
- *   "filewatcher:tasks-update"   -> forwarded payload
- *   "filewatcher:session-linked" -> { sessionId, teamName }
  */
 class RemoteWebSocket {
   private ws: WebSocket | null = null
@@ -196,8 +193,6 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
       resumeHealth: (sessionId: string) => rpc('session:resume-health', sessionId),
       resumeHealthBatch: (sessionIds: string[], mode?: 'workspace') => rpc('session:resume-health-batch', sessionIds, mode),
       diagnostics: (sessionId: string) => rpc('session:diagnostics', sessionId),
-      listProviderSubAgents: (sessionId: string) => rpc('session:list-provider-subagents', sessionId),
-      setTeam: (sessionId: string, teamName: string | null) => rpc('session:set-team', sessionId, teamName),
       gitStatus: (sessionId: string) => rpc('session:git-status', sessionId),
       checkDeleteSafety: (sessionId: string) => rpc('session:check-delete-safety', sessionId),
       pushBranch: (sessionId: string) => rpc('session:push-branch', sessionId),
@@ -268,29 +263,6 @@ export function createRemoteClient(baseUrl: string, token: string): SorcererAPI 
       onAgentRestarted: () => () => {},
       onAgentRunComplete: () => () => {}
     } satisfies SorcererAPI['terminal'],
-
-    teams: {
-      list: () => rpc('teams:list'),
-      getTasks: (teamName: string) => rpc('teams:tasks', teamName),
-      getInbox: (teamName: string, agentName: string) => rpc('teams:inbox', teamName, agentName),
-      onUpdate: (callback: (data: any) => void) => {
-        const unsub1 = ws.subscribe('filewatcher:teams-update', (payload) => {
-          callback({ type: 'teams', ...payload })
-        })
-        const unsub2 = ws.subscribe('filewatcher:tasks-update', (payload) => {
-          callback({ type: 'tasks', ...payload })
-        })
-        return () => {
-          unsub1()
-          unsub2()
-        }
-      },
-      onSessionLinked: (callback: (data: { sessionId: string; teamName: string | null }) => void) => {
-        return ws.subscribe('filewatcher:session-linked', (payload) => {
-          callback(payload)
-        })
-      }
-    },
 
     inbox: {
       list: () => rpc('inbox:list') as Promise<InboxItem[]>,

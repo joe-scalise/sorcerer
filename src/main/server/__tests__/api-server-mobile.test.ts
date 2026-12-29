@@ -114,7 +114,6 @@ function createServices(db: TestDatabase) {
       write: vi.fn(),
       resize: vi.fn()
     },
-    fileWatcher: { onEvent: vi.fn() },
     worktree: {}
   } as any
 }

@@ -281,7 +281,7 @@ describe('WebSocketHandler', () => {
       })
 
       const subscriptionError = waitForMessage(ws)
-      sendAction(ws, { action: 'subscribe', channel: 'filewatcher:teams-update' })
+      sendAction(ws, { action: 'subscribe', channel: 'system:internal' })
       expect(await subscriptionError).toEqual({
         type: 'error',
         code: 'forbidden',
@@ -434,16 +434,23 @@ describe('WebSocketHandler', () => {
 
     it('does not send scrollback for non-terminal channels', async () => {
       const ws = await connectClient(ctx.url)
-      sendAction(ws, { action: 'subscribe', channel: 'filewatcher:teams-update' })
-      await delay(100)
+      const received: any[] = []
+      ws.on('message', (raw) => received.push(JSON.parse(raw.toString())))
 
-      // No message should arrive. Verify by broadcasting to that channel instead.
+      sendAction(ws, { action: 'subscribe', channel: 'system:internal' })
+      await delay(100)
+      expect(received).toEqual([])
+
+      // Subscribe to a terminal exit channel afterward to confirm the socket stayed open without replay.
+      sendAction(ws, { action: 'subscribe', channel: 'terminal:exit:sess-1' })
+      await delay(50)
       const msgPromise = waitForMessage(ws)
-      ctx.handler.broadcastFileWatcherEvent('teams-update', { event: 'change' })
+      ctx.handler.broadcastTerminalExit('sess-1', 0)
       const msg = await msgPromise
 
-      expect(msg.channel).toBe('filewatcher:teams-update')
-      expect(msg.event).toBe('change')
+      expect(msg.channel).toBe('terminal:exit:sess-1')
+      expect(msg.exitCode).toBe(0)
+      expect(received).toEqual([{ channel: 'terminal:exit:sess-1', exitCode: 0 }])
       ws.close()
     })
   })
@@ -521,63 +528,6 @@ describe('WebSocketHandler', () => {
       const msg = await msgPromise
 
       expect(msg.exitCode).toBe(137)
-      ws.close()
-    })
-  })
-
-  describe('broadcastFileWatcherEvent', () => {
-    it('broadcasts teams-update events', async () => {
-      const ws = await connectClient(ctx.url)
-      sendAction(ws, { action: 'subscribe', channel: 'filewatcher:teams-update' })
-      await delay(50)
-
-      const msgPromise = waitForMessage(ws)
-      ctx.handler.broadcastFileWatcherEvent('teams-update', { event: 'change', path: '/some/path' })
-      const msg = await msgPromise
-
-      expect(msg).toEqual({
-        channel: 'filewatcher:teams-update',
-        event: 'change',
-        path: '/some/path'
-      })
-      ws.close()
-    })
-
-    it('broadcasts tasks-update events', async () => {
-      const ws = await connectClient(ctx.url)
-      sendAction(ws, { action: 'subscribe', channel: 'filewatcher:tasks-update' })
-      await delay(50)
-
-      const msgPromise = waitForMessage(ws)
-      ctx.handler.broadcastFileWatcherEvent('tasks-update', {
-        event: 'add',
-        path: '/tasks/team1/task.json',
-        teamName: 'team1'
-      })
-      const msg = await msgPromise
-
-      expect(msg.channel).toBe('filewatcher:tasks-update')
-      expect(msg.teamName).toBe('team1')
-      ws.close()
-    })
-
-    it('broadcasts session-linked events', async () => {
-      const ws = await connectClient(ctx.url)
-      sendAction(ws, { action: 'subscribe', channel: 'filewatcher:session-linked' })
-      await delay(50)
-
-      const msgPromise = waitForMessage(ws)
-      ctx.handler.broadcastFileWatcherEvent('session-linked', {
-        sessionId: 'sess-1',
-        teamName: 'my-team'
-      })
-      const msg = await msgPromise
-
-      expect(msg).toEqual({
-        channel: 'filewatcher:session-linked',
-        sessionId: 'sess-1',
-        teamName: 'my-team'
-      })
       ws.close()
     })
   })

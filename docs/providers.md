@@ -22,7 +22,7 @@ The unattended toggle passes `--allow-all`, allowing tools, paths and URLs accor
 
 Experimental standalone Agents support Copilot interactive sessions and scheduled missions. Missions require unattended mode because they run without a permission-prompt interface. Each Agent persists its own conversation UUID. A missing saved conversation blocks resume instead of continuing another Agent's history. Restart gives the Agent a new conversation.
 
-Sorcerer pop-outs and browser/Android terminal streaming use the same PTY and work with Copilot. Claude-specific team/task data and Claude's native remote-control feature are not provided by this integration.
+Sorcerer pop-outs and browser/Android terminal streaming use the same PTY and work with Copilot. Claude's native remote-control feature is not provided by this integration.
 
 Reference: [GitHub CLI command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference). Sorcerer inspects help to support both legacy UUID creation (tested with 1.0.24) and current `--session-id` creation (tested with 1.0.98).
 
@@ -38,7 +38,7 @@ Antigravity conversation metadata is read read-only from `~/.gemini/antigravity-
 
 The unattended toggle passes `--dangerously-skip-permissions`, auto-approving all tool permission requests without prompting. With the toggle off, Antigravity CLI's normal permission prompts apply. Standalone Agents support interactive sessions and scheduled missions via `-p`.
 
-Unsupported facets are explicit: Antigravity CLI uses its own MCP configuration and instruction files rather than Sorcerer's per-launch MCP Config or appended System Prompt fields, and Claude-specific team/task views and Claude native remote control are not provided. Sorcerer pop-outs, Quick Notes, and browser/Android terminal streaming work normally over the PTY.
+Unsupported facets are explicit: Antigravity CLI uses its own MCP configuration and instruction files rather than Sorcerer's per-launch MCP Config or appended System Prompt fields, and Claude native remote control is not provided. Sorcerer pop-outs, Quick Notes, and browser/Android terminal streaming work normally over the PTY.
 
 ## Startup update checks
 

@@ -403,10 +403,6 @@ export class DatabaseService {
     this.db.run("UPDATE sessions SET status = 'idle', pid = NULL WHERE status = 'active'")
     this.db.run("UPDATE agents SET status = 'idle', pid = NULL WHERE status = 'active'")
     this.db.run("DELETE FROM sessions WHERE type = 'quick-terminal' AND status = 'idle'")
-    if (!this.getSetting('teamLinkCleanupDone')) {
-      this.db.run("UPDATE sessions SET team_name = NULL WHERE team_name != ''")
-      this.db.run("INSERT OR REPLACE INTO settings (key, value) VALUES ('teamLinkCleanupDone', '1')")
-    }
   }
 
   // Briefing archive operations
@@ -643,7 +639,6 @@ export class DatabaseService {
     branch: string
     worktree_path: string
     type?: 'session' | 'quick-terminal'
-    team_name?: string
     parent_session_id?: string
     bypass_permissions?: number
     remote_control?: number
@@ -661,11 +656,11 @@ export class DatabaseService {
   }, options?: { createdWorktree: boolean }): any {
     if (!this.db) throw new Error('Database not initialized')
     this.db.run(
-      `INSERT INTO sessions (id, project_id, name, branch, worktree_path, status, type, team_name, parent_session_id, bypass_permissions, remote_control, claude_session_id, provider_session_id, started_at, provider_session_captured_at, provider_session_validated_at, provider_session_source, resume_status, resume_reason, provider, model)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO sessions (id, project_id, name, branch, worktree_path, status, type, parent_session_id, bypass_permissions, remote_control, claude_session_id, provider_session_id, started_at, provider_session_captured_at, provider_session_validated_at, provider_session_source, resume_status, resume_reason, provider, model)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [data.id, data.project_id, data.name, data.branch, data.worktree_path,
        data.status || 'active',
-       data.type || 'session', data.team_name || null, data.parent_session_id || null,
+       data.type || 'session', data.parent_session_id || null,
        data.bypass_permissions ?? 1, data.remote_control ?? 0, data.claude_session_id || null, data.provider_session_id || null, data.started_at ?? null,
        data.provider_session_captured_at ?? null, data.provider_session_validated_at ?? null, data.provider_session_source ?? null, data.resume_status ?? null, data.resume_reason ?? null,
        data.provider || this.getDefaultProviderFallback(), data.model || '']
@@ -683,7 +678,6 @@ export class DatabaseService {
     name: string
     status: string
     pid: number | null
-    team_name: string | null
     archived_at: number | null
     remote_control: number
     claude_session_id: string
@@ -815,7 +809,6 @@ export class DatabaseService {
     mcp_config: string
     status: string
     pid: number | null
-    team_name: string | null
     remote_control: number
     mission: string
     auto_start: number

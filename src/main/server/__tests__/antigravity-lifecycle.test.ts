@@ -176,7 +176,7 @@ beforeEach(() => {
     scrollback: { getScrollback: () => '' },
     onExit: vi.fn()
   }
-  services = { db, pty, worktree: {}, fileWatcher: {} } as HandlerServices
+  services = { db, pty, worktree: {} } as HandlerServices
   resolveModel.mockReset().mockImplementation((_db, _provider, model) => model || '')
 })
 

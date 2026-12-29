@@ -33,18 +33,6 @@ export interface SessionDiagnostics {
   lastExitedAt: number | null
 }
 
-export interface ProviderSubAgent {
-  threadId: string
-  parentThreadId: string
-  nickname: string | null
-  role: string | null
-  title: string
-  status: string
-  updatedAt: number | null
-  createdAt: number | null
-  depth: number
-}
-
 export interface ExternalSessionImportCandidate {
   id: string
   provider: string
@@ -59,32 +47,6 @@ export interface ExternalSessionImportCandidate {
   projectName: string
   projectPath: string
   willCreateProject: boolean
-}
-
-// ── Team / task types (from file watcher) ─────────────────────────
-
-export interface TeamConfig {
-  name: string
-  description?: string
-  members: TeamMember[]
-}
-
-export interface TeamMember {
-  name: string
-  agentType?: string
-  status?: string
-  activeTask?: string
-}
-
-export interface TaskData {
-  id: string
-  subject: string
-  description: string
-  activeForm?: string
-  status: string
-  owner?: string
-  blocks: string[]
-  blockedBy: string[]
 }
 
 // ── Agent (standalone AI CLI session) ─────────────────────────────
@@ -107,7 +69,6 @@ export interface Agent {
   group_id?: string | null
   status: 'active' | 'idle' | 'archived'
   pid: number | null
-  team_name: string | null
   created_at: number
   provider?: string
   model?: string

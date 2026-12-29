@@ -122,7 +122,7 @@ npm test
 
 Sorcerer runs AI CLIs in native pseudo-terminals with `node-pty` and `xterm.js`. It manages Git worktrees with `simple-git` and stores session data locally in SQLite (`sql.js`).
 
-Built with Electron, React 19, TypeScript, electron-vite, Zustand, and chokidar.
+Built with Electron, React 19, TypeScript, electron-vite, and Zustand.
 
 Sorcerer is an independent tool. It is not affiliated with Anthropic, Google, OpenAI, GitHub, or any other provider. You must follow each provider's terms of service.
 

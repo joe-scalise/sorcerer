@@ -88,7 +88,7 @@ describe('atomic database persistence', () => {
     db.addProject('p', 'Project', '/repo')
     const session = { project_id: 'p', name: 'Session', branch: 'main', worktree_path: '/repo' }
     db.addSession({ ...session, id: 'terminal', type: 'quick-terminal' })
-    db.addSession({ ...session, id: 'child', parent_session_id: 'terminal', team_name: 'mock-team' })
+    db.addSession({ ...session, id: 'child', parent_session_id: 'terminal' })
     db.addSession({ ...session, id: 'archived', status: 'archived' })
     db.updateSession('child', { pid: 123 })
     db.addAgent({ id: 'agent', name: 'Agent' })
@@ -100,7 +100,7 @@ describe('atomic database persistence', () => {
     expect(writes).toHaveBeenCalledTimes(1)
     expect(db.getAgent('agent')).toMatchObject({ status: 'idle', pid: null })
     expect(db.getSession('terminal')).toBeUndefined()
-    expect(db.getSession('child')).toMatchObject({ status: 'idle', pid: null, parent_session_id: null, team_name: null })
+    expect(db.getSession('child')).toMatchObject({ status: 'idle', pid: null, parent_session_id: null })
     expect(db.getSession('archived')?.status).toBe('archived')
     db.close()
     writes.mockClear()

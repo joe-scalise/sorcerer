@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import path from 'node:path'
 import os from 'os'
 import { describe, expect, it, vi } from 'vitest'
-import { reconcileCodexSessions, canRecoverSessionByCwd, getCodexRecoveryAnchor, getImportedCodexSessionState, persistCodexSessionIdentity, resolveCodexExitThreadIdentity, resolveCodexSubAgentRow, resolveSessionWorkingDirectory, selectCodexThreadForAnchor, selectStrictCodexThreadForAnchor } from '../../ipc/shared-handlers'
+import { reconcileCodexSessions, canRecoverSessionByCwd, getCodexRecoveryAnchor, getImportedCodexSessionState, persistCodexSessionIdentity, resolveCodexExitThreadIdentity, resolveSessionWorkingDirectory, selectCodexThreadForAnchor, selectStrictCodexThreadForAnchor } from '../../ipc/shared-handlers'
 
 it('waits for terminal exit persistence before archiving and rejects overlapping restarts', async () => {
   const { archiveSession, restartSession } = await import('../../ipc/shared-handlers')
@@ -291,41 +291,6 @@ describe('Codex session recovery helpers', () => {
     expect(result).toEqual({
       providerSessionId: 'thread-recovered',
       source: 'cwd-recovery'
-    })
-  })
-
-  it('extracts Codex sub-agent visuals from state rows without treating them as sessions', () => {
-    const subAgent = resolveCodexSubAgentRow({
-      id: 'child-thread',
-      title: 'Investigate renderer wiring',
-      edge_status: 'running',
-      updated_at: 1776694778,
-      created_at: 1776694745,
-      agent_nickname: null,
-      agent_role: null,
-      parent_thread_id: 'parent-thread',
-      source: JSON.stringify({
-        subagent: {
-          thread_spawn: {
-            parent_thread_id: 'parent-thread',
-            depth: 1,
-            agent_nickname: 'Plato',
-            agent_role: 'explorer'
-          }
-        }
-      })
-    })
-
-    expect(subAgent).toEqual({
-      threadId: 'child-thread',
-      parentThreadId: 'parent-thread',
-      nickname: 'Plato',
-      role: 'explorer',
-      title: 'Investigate renderer wiring',
-      status: 'running',
-      updatedAt: 1776694778000,
-      createdAt: 1776694745000,
-      depth: 1
     })
   })
 })
